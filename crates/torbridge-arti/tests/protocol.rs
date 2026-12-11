@@ -47,6 +47,11 @@ fn readiness_requires_process_rpc_bootstrap_and_socks() {
         ..StatusSnapshot::default()
     };
     assert!(ready.is_ready());
+    let attached = StatusSnapshot {
+        process: ProcessState::ExternallyManaged,
+        ..ready.clone()
+    };
+    assert!(attached.is_ready());
 
     let not_bootstrapped = StatusSnapshot {
         bootstrap: BootstrapState::Bootstrapping,

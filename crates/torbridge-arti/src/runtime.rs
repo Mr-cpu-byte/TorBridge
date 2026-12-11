@@ -42,7 +42,9 @@ impl ArtiRuntime {
             .map_err(|_| "Arti bundle manifest is missing".to_owned())?;
         let manifest: ArtiBundleManifest = serde_json::from_str(&manifest_text)
             .map_err(|_| "Arti bundle manifest is invalid".to_owned())?;
-        if manifest.version.trim().is_empty() || !manifest.features.iter().any(|feature| feature == "rpc") {
+        if manifest.version.trim().is_empty()
+            || !manifest.features.iter().any(|feature| feature == "rpc")
+        {
             return Err("Arti bundle must declare a version and the rpc build feature".to_owned());
         }
 
@@ -73,7 +75,8 @@ impl ArtiRuntime {
     }
 
     pub fn start(&mut self) -> Result<StatusSnapshot, String> {
-        if self.supervisor.poll().map_err(|error| error.to_string())? == ProcessState::Stopped
+        let process = self.supervisor.poll().map_err(|error| error.to_string())?;
+        if matches!(process, ProcessState::Stopped | ProcessState::Failed)
             && ArtiRpcAdapter::connect_with_data_dir(&self.data_dir).is_ok()
         {
             return Ok(self.status());
@@ -111,7 +114,7 @@ impl ArtiRuntime {
 
         match ArtiRpcAdapter::connect_with_data_dir(&self.data_dir) {
             Ok(adapter) => {
-                if process == ProcessState::Stopped {
+                if matches!(process, ProcessState::Stopped | ProcessState::Failed) {
                     process = ProcessState::ExternallyManaged;
                     snapshot.process = process;
                 }
@@ -156,7 +159,8 @@ impl ArtiRuntime {
     }
 
     pub fn stop(&mut self) -> Result<StatusSnapshot, String> {
-        if self.supervisor.poll().map_err(|error| error.to_string())? == ProcessState::Stopped
+        let process = self.supervisor.poll().map_err(|error| error.to_string())?;
+        if matches!(process, ProcessState::Stopped | ProcessState::Failed)
             && ArtiRpcAdapter::connect_with_data_dir(&self.data_dir).is_ok()
         {
             return Err(

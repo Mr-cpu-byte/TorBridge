@@ -56,8 +56,10 @@ pub struct StatusSnapshot {
 impl StatusSnapshot {
     /// True only when every independent readiness layer is healthy.
     pub fn is_ready(&self) -> bool {
-        self.process == ProcessState::Running
-            && self.rpc == RpcState::Ready
+        matches!(
+            self.process,
+            ProcessState::Running | ProcessState::ExternallyManaged
+        ) && self.rpc == RpcState::Ready
             && self.bootstrap == BootstrapState::Ready
             && self.socks == SocksState::Ready
     }

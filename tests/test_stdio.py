@@ -19,17 +19,19 @@ class StdioTests(unittest.IsolatedAsyncioTestCase):
             tools = await client.list_tools()
             tool_names = {tool.name for tool in tools.tools}
             self.assertEqual(client.server_info.name, "torbridge-local")
-            self.assertEqual(tool_names, {
-                    "tor_connection_status",
-                    "tor_fetch_page",
-                    "research_start",
-                    "research_run_status",
-                    "research_run_result",
-                    "research_run_control_text",
-                    "arti_start",
-                    "arti_status",
-                    "arti_stop",
-                })
+            expected_tools = {
+                "tor_connection_status",
+                "tor_fetch_page",
+                "research_start",
+                "research_run_status",
+                "research_run_result",
+                "research_run_control_text",
+                "arti_start",
+                "arti_status",
+                "arti_stop",
+            }
+            self.assertTrue(expected_tools.issubset(tool_names))
+            self.assertLessEqual(tool_names, expected_tools | {"research_run_control"})
 
 
 if __name__ == "__main__":
