@@ -3,11 +3,11 @@
 Use `responses-tools.json` with the OpenAI Responses API function-calling flow, or
 `chat-completions-tools.json` with the Chat Completions tool-calling flow.
 
-Create one local executor when your application starts, keep it for the full
-conversation, and reuse it for every function call:
+Add TorBridge's `src` directory to `PYTHONPATH`, then create one executor when
+your local host application starts and reuse it for the full conversation:
 
 ```python
-from integrations.openai_compatible.adapter import create_executor, execute_local_tool
+from torbridge.provider_adapters import create_executor, execute_local_tool
 
 executor = create_executor()
 result = await execute_local_tool(executor, function_name, function_arguments)

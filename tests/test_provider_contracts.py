@@ -122,3 +122,8 @@ class LocalToolExecutorTests(unittest.IsolatedAsyncioTestCase):
             await self.executor.execute("unknown_tool", {})
         with self.assertRaises(ValueError):
             await self.executor.execute("tor_connection_status", {"url": "https://docs.python.org/"})
+        with self.assertRaises(ValueError):
+            await self.executor.execute(
+                "research_run_control_text",
+                {"run_id": "run-1", "action": "open"},
+            )

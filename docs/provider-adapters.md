@@ -25,10 +25,11 @@ For applications that own the model request and execute function calls locally:
   model document tool-call support.
 - Gemini API: `integrations/gemini/`
 
-Both adapters use `LocalToolExecutor`. Create one instance per host application
-and reuse it for the entire conversation. It owns active research tasks; creating
-a fresh executor for each tool call would trigger startup recovery and mark prior
-in-memory runs as interrupted.
+Both adapters use the stable `torbridge.provider_adapters` import surface. Add
+TorBridge's `src` directory to `PYTHONPATH`, create one `LocalToolExecutor`
+per host application, and reuse it for the entire conversation. It owns active
+research tasks; creating a fresh executor for each tool call would trigger startup
+recovery and mark prior in-memory runs as interrupted.
 
 Example:
 

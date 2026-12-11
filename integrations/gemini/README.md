@@ -1,11 +1,11 @@
 # Gemini API adapter
 
 Use `function-declarations.json` as function declarations in the local host
-application. Create one executor at application startup and reuse it for every
-function call in the conversation:
+application. Add TorBridge's `src` directory to `PYTHONPATH`, create one
+executor at application startup, and reuse it for every function call:
 
 ```python
-from integrations.gemini.adapter import create_executor, execute_local_tool
+from torbridge.provider_adapters import create_executor, execute_local_tool
 
 executor = create_executor()
 result = await execute_local_tool(executor, function_name, function_args)
