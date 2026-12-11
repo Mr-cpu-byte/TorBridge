@@ -69,6 +69,7 @@ class ResearchControlTests(unittest.IsolatedAsyncioTestCase):
         running = self.store.create_run()
         paused = self.store.create_run()
         self.store.set_run_status(running, "running")
+        self.store.set_run_status(paused, "running")
         self.store.set_run_status(paused, "paused")
 
         ResearchService(self.store, fetcher=lambda url: None)
