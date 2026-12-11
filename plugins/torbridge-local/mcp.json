@@ -1,0 +1,12 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "torbridge": {
+      "type": "stdio",
+      "command": "python",
+      "args": ["-m", "torbridge.mcp"],
+      "cwd": "${PLUGIN_ROOT}/server",
+      "env": { "PYTHONPATH": "${PLUGIN_ROOT}/server/src" }
+    }
+  }
+}
