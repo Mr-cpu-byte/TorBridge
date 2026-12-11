@@ -146,6 +146,18 @@ fn stop_force_kills_after_the_bounded_grace_period() {
     assert_eq!(kill_count.load(Ordering::SeqCst), 1);
 }
 
+
+#[test]
+fn stop_when_process_has_already_exited_does_not_try_to_kill_it() {
+    let (child, shutdown_count, kill_count) = fake_child(Some(0), 0);
+    let mut supervisor = supervisor_with(vec![child], Duration::ZERO);
+
+    supervisor.start().expect("start");
+    assert_eq!(supervisor.stop().expect("stop exited process"), ProcessState::Stopped);
+    assert_eq!(shutdown_count.load(Ordering::SeqCst), 0);
+    assert_eq!(kill_count.load(Ordering::SeqCst), 0);
+}
+
 #[test]
 fn stop_is_idempotent_when_already_stopped() {
     let mut supervisor = supervisor_with(Vec::new(), Duration::ZERO);
