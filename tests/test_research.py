@@ -31,6 +31,21 @@ class ResearchServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("fetch_completed", [event["event_type"] for event in status["events"]])
         self.assertEqual(result["text"], "A useful page result")
 
+    async def test_html_source_title_is_recorded(self):
+        async def fetcher(url):
+            return SimpleNamespace(
+                status=200,
+                content_type="text/html; charset=utf-8",
+                body="<html><head><title>Python Documentation</title></head><body><p>Docs content</p></body></html>",
+            )
+
+        service = ResearchService(self.store, fetcher=fetcher)
+        started = service.start_fetch("https://docs.python.org/")
+        await service.wait_for_run(started["run_id"])
+        events = service.get_run_status(started["run_id"])["events"]
+        completed = next(event for event in events if event["event_type"] == "fetch_completed")
+        self.assertEqual(completed["title"], "Python Documentation")
+
     async def test_cancel_only_cancels_the_selected_run(self):
         both_started = asyncio.Event()
         started_count = 0
