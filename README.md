@@ -15,11 +15,11 @@ This release does **not** install or launch Tor. A Tor-compatible SOCKS5 service
 
 The first 0.2 slice adds persistent run tracking and a live research panel:
 
-- `research_start` starts one bounded, read-only fetch of an allowlisted public documentation page and immediately returns a run ID.
+- `research_start` accepts 1–5 distinct allowlisted public documentation URLs and immediately returns a run ID. It validates the complete list before starting, fetches at most two sources concurrently, and records a separate status, duration, title and bounded preview for each source.
 - MCP Apps-compatible chat clients can render the `ui://torbridge/research.html` live panel. It polls observable run events and source previews, and lets the user cancel that run.
 - Text-only MCP clients can call `research_run_status` and `research_run_result` instead.
 - Run metadata and a bounded event trail are stored in SQLite at `~/.torbridge/research.sqlite3` by default (or `TORBRIDGE_DATA_DIR`). Full fetched text is kept only in a bounded in-memory cache; it is not written to the audit database.
-- This is currently a single-page fetch vertical slice. Multi-source search, pause/resume, managed Tor startup/bootstrap status and the native desktop timeline are subsequent 0.2 steps.
+- This first multi-source vertical slice researches agent-supplied URLs; it does not yet discover URLs from a search query. Search-provider integration, pause/resume, managed Tor startup/bootstrap status and the native desktop timeline are subsequent 0.2 steps.
 
 To start the SDK-backed MCP server:
 
