@@ -143,7 +143,11 @@ impl ArtiRpcAdapter {
         let response = self
             .connection
             .execute_with_updates(&request.to_string(), |update| {
-                if let Ok(value) = update.decode::<Value>()
+                // UpdateResponse in the pinned crates.io release exposes its
+                // JSON representation through AsRef<str>; decode the envelope
+                // here rather than relying on an unavailable public helper.
+                if let Ok(envelope) = serde_json::from_str::<Value>(update.as_ref())
+                    && let Some(value) = envelope.get("update").cloned()
                     && let Ok(status) = RpcBootstrapStatus::from_value(value)
                 {
                     on_update(status);
