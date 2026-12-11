@@ -136,13 +136,14 @@ def build_sdk_server(*, data_dir: str | Path | None = None, research_service: Re
         name="research_start",
         title="Start a TorBridge research run",
         description=(
-            "Start one bounded, read-only fetch of an allowlisted public documentation page through the "
-            "configured local SOCKS5 proxy. Returns a run ID immediately. Compatible chat hosts show a live "
+            "Start a bounded multi-source research run for 1 to 5 distinct allowlisted public documentation "
+            "URLs. TorBridge validates every URL before starting, fetches at most two sources concurrently, "
+            "and records each source outcome. Returns a run ID immediately. Compatible chat hosts show a live "
             "activity panel; text-only clients can call research_run_status and research_run_result."
         ),
     )
-    async def research_start(url: str, ctx: Context) -> str:
-        run = research_service.start_fetch(url)
+    async def research_start(urls: list[str], ctx: Context) -> str:
+        run = research_service.start_research(urls)
         run["ui_available"] = client_supports_apps(ctx)
         run["message"] = (
             "Research started. The embedded live panel will show observable tool events."
@@ -197,7 +198,7 @@ def build_sdk_server(*, data_dir: str | Path | None = None, research_service: Re
 
     @server.tool(
         name="research_run_result",
-        description="Get the bounded fetched page text for a completed TorBridge research run.",
+        description="Get bounded text and per-source outcomes for a completed, partial or failed TorBridge research run.",
     )
     def research_run_result(run_id: str) -> str:
         return json.dumps(research_service.get_run_result(run_id), ensure_ascii=False)
