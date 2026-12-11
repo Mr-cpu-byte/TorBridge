@@ -38,7 +38,7 @@ impl fmt::Display for SupervisorError {
             Self::ProcessIo => "The managed Arti process could not be controlled",
             Self::BinaryNotInBundle => {
                 "The Arti executable is missing or outside the application bundle"
-            },
+            }
             Self::BinaryNotExecutable => "The packaged Arti file is not executable",
             Self::InvalidManifest => "The packaged Arti checksum manifest is invalid",
             Self::BinaryHashMismatch => {
@@ -46,7 +46,7 @@ impl fmt::Display for SupervisorError {
             }
             Self::ConfigOutsideDataDir => {
                 "The Arti configuration is outside its managed data directory"
-            },
+            }
             Self::ConfigMissing => "The managed Arti configuration file is missing",
         };
         formatter.write_str(message)
