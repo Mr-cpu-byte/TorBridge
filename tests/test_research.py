@@ -27,8 +27,8 @@ class ResearchServiceTests(unittest.IsolatedAsyncioTestCase):
         status = service.get_run_status(started["run_id"])
         result = service.get_run_result(started["run_id"])
         self.assertEqual(status["run"]["status"], "completed")
-        self.assertIn("fetch_started", [event["event_type"] for event in status["events"]])
-        self.assertIn("fetch_completed", [event["event_type"] for event in status["events"]])
+        self.assertIn("source_fetch_started", [event["event_type"] for event in status["events"]])
+        self.assertIn("source_fetch_completed", [event["event_type"] for event in status["events"]])
         self.assertEqual(result["text"], "A useful page result")
 
     async def test_html_source_title_is_recorded(self):
@@ -43,7 +43,7 @@ class ResearchServiceTests(unittest.IsolatedAsyncioTestCase):
         started = service.start_fetch("https://docs.python.org/")
         await service.wait_for_run(started["run_id"])
         events = service.get_run_status(started["run_id"])["events"]
-        completed = next(event for event in events if event["event_type"] == "fetch_completed")
+        completed = next(event for event in events if event["event_type"] == "source_fetch_completed")
         self.assertEqual(completed["title"], "Python Documentation")
 
     async def test_multi_source_run_fetches_all_sources_and_returns_each_result(self):
