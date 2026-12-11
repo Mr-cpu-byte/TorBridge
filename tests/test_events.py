@@ -1,0 +1,70 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from torbridge.events import ResearchEventStore
+
+
+class ResearchEventStoreTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.db = Path(self.temp.name) / "events.sqlite3"
+        self.store = ResearchEventStore(self.db)
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def test_create_run_records_initial_event(self):
+        run_id = self.store.create_run("agent-a")
+        run = self.store.get_run(run_id)
+        events = self.store.get_events(run_id)
+        self.assertEqual(run["status"], "queued")
+        self.assertEqual(run["client_id"], "agent-a")
+        self.assertEqual(events[0]["event_type"], "run_created")
+
+    def test_events_are_ordered_and_persist_across_instances(self):
+        run_id = self.store.create_run()
+        first = self.store.append_event(run_id, "fetch_started", tool="tor_fetch_page")
+        second = self.store.append_event(run_id, "fetch_completed", status="200")
+        reopened = ResearchEventStore(self.db)
+        events = reopened.get_events(run_id)
+        self.assertLess(first, second)
+        self.assertEqual([e["event_id"] for e in events], sorted(e["event_id"] for e in events))
+        self.assertEqual(events[-1]["event_type"], "fetch_completed")
+
+    def test_unknown_run_returns_none_and_rejects_events(self):
+        self.assertIsNone(self.store.get_run("missing"))
+        with self.assertRaises(ValueError):
+            self.store.append_event("missing", "fetch_started")
+
+    def test_event_limit_is_bounded(self):
+        run_id = self.store.create_run()
+        for index in range(5):
+            self.store.append_event(run_id, f"event_{index}")
+        self.assertEqual(len(self.store.get_events(run_id, limit=2)), 2)
+        with self.assertRaises(ValueError):
+            self.store.get_events(run_id, limit=501)
+
+    def test_preview_is_truncated_and_secrets_are_redacted(self):
+        run_id = self.store.create_run()
+        self.store.append_event(
+            run_id, "query_submitted", query="token=supersecret&topic=docs",
+            url="https://docs.python.org/?api_key=abc123&section=asyncio",
+            preview="x" * 500,
+        )
+        event = self.store.get_events(run_id)[-1]
+        self.assertNotIn("supersecret", event["query"])
+        self.assertNotIn("abc123", event["url"])
+        self.assertIn("[REDACTED]", event["query"])
+        self.assertLessEqual(len(event["preview"]), 300)
+
+    def test_run_status_is_validated(self):
+        run_id = self.store.create_run()
+        with self.assertRaises(ValueError):
+            self.store.set_run_status(run_id, "doing-something-unknown")
+        self.store.set_run_status(run_id, "running")
+        self.assertEqual(self.store.get_run(run_id)["status"], "running")
+
+
+if __name__ == "__main__":
+    unittest.main()
