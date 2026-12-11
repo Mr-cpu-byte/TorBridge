@@ -151,6 +151,19 @@ impl ArtiSupervisor {
             return Ok(self.state);
         }
 
+        // Check before signalling: the process may have exited since the last poll.
+        let initial_exit = self
+            .child
+            .as_mut()
+            .expect("child checked")
+            .try_wait()?;
+        if let Some(exit) = initial_exit {
+            self.last_exit = Some(exit);
+            self.child = None;
+            self.state = ProcessState::Stopped;
+            return Ok(self.state);
+        }
+
         self.state = ProcessState::Stopping;
         if let Some(child) = self.child.as_mut() {
             // A failed graceful signal still falls through to the bounded kill path.
@@ -170,6 +183,20 @@ impl ArtiSupervisor {
                 return Ok(self.state);
             }
             thread::sleep(Duration::from_millis(10));
+        }
+
+        // Recheck after the grace period to avoid killing a process that exited
+        // just before the force-stop deadline.
+        let exit = self
+            .child
+            .as_mut()
+            .expect("child retained until stop completes")
+            .try_wait()?;
+        if let Some(exit) = exit {
+            self.last_exit = Some(exit);
+            self.child = None;
+            self.state = ProcessState::Stopped;
+            return Ok(self.state);
         }
 
         let exit = if let Some(child) = self.child.as_mut() {
