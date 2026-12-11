@@ -298,6 +298,13 @@ class ResearchEventStore:
             if cursor.rowcount == 0:
                 raise ValueError("Unknown or unclaimed control request")
 
+    def has_pending_control_requests(self) -> bool:
+        with self._connection() as connection:
+            row = connection.execute(
+                "SELECT 1 FROM research_control_requests WHERE status = 'pending' LIMIT 1"
+            ).fetchone()
+            return row is not None
+
     def get_control_request(self, request_id: str) -> dict[str, Any] | None:
         with self._connection() as connection:
             row = connection.execute(

@@ -140,10 +140,18 @@ class ResearchService:
                         status="failed",
                         error_code=type(exc).__name__,
                     )
+            if not self._tasks and not self.store.has_pending_control_requests():
+                return
             await asyncio.sleep(0.25)
 
     async def close(self) -> None:
-        """Stop the background control poller during orderly service shutdown."""
+        """Stop active runs and the background control poller during shutdown."""
+        tasks = list(self._tasks.values())
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
         if self._control_poller is not None:
             self._control_poller.cancel()
             await asyncio.gather(self._control_poller, return_exceptions=True)

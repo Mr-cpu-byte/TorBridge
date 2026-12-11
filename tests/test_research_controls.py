@@ -99,6 +99,7 @@ class ResearchControlTests(unittest.IsolatedAsyncioTestCase):
         await service.wait_for_run(run_id)
         self.assertEqual(requested, urls)
         self.assertEqual(self.store.get_run(run_id)["status"], "completed")
+        await service.close()
 
     async def _wait_for_control_request(self, request_id):
         for _ in range(100):

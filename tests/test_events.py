@@ -111,6 +111,17 @@ class ResearchEventStoreTests(unittest.TestCase):
         self.store.complete_control_request(request_id, status="completed")
         self.assertEqual(self.store.get_control_request(request_id)["status"], "completed")
 
+    def test_pending_control_request_query_tracks_pending_state(self):
+        run_id = self.store.create_run()
+        self.store.set_run_status(run_id, "running")
+        request_id = self.store.queue_control_request(run_id, "pause")
+        self.assertTrue(self.store.has_pending_control_requests())
+
+        self.store.claim_control_requests()
+        self.assertFalse(self.store.has_pending_control_requests())
+        self.store.complete_control_request(request_id, status="completed")
+        self.assertFalse(self.store.has_pending_control_requests())
+
     def test_control_request_rejects_invalid_action_and_terminal_run(self):
         run_id = self.store.create_run()
         with self.assertRaises(ValueError):
