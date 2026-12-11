@@ -7,6 +7,8 @@ import os
 from pathlib import Path
 from typing import Any
 
+from mcp.server.mcpserver import Context
+
 from .events import ResearchEventStore
 from .research import ResearchService
 from .safety import extract_readable_text
@@ -117,7 +119,7 @@ def load_research_app_html() -> str:
 def build_sdk_server(*, data_dir: str | Path | None = None, research_service: ResearchService | None = None):
     """Build the official MCP Python SDK server with the MCP Apps research view."""
     from mcp.server.apps import Apps, client_supports_apps
-    from mcp.server.mcpserver import MCPServer as SDKMCPServer, Context
+    from mcp.server.mcpserver import MCPServer as SDKMCPServer
 
     proxy = MCPServer()
     if research_service is None:
