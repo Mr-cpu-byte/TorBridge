@@ -6,7 +6,7 @@ TorBridge is a standalone local MCP connector for read-only technical-documentat
 
 - Local MCP STDIO server with `tor_connection_status` and `tor_fetch_page`.
 - Small Tkinter desktop dashboard and CLI.
-- Provider configuration examples for Codex, Claude Desktop, Cursor, VS Code and Gemini API local function calling.
+- Provider configuration examples for Codex, Claude Desktop, Cursor, VS Code, Gemini API, OpenAI APIs and documented OpenAI-compatible APIs such as DeepSeek.
 - Windows, macOS and Linux desktop prototype using Python 3.11+.
 
 This release does **not** install or launch Tor. A Tor-compatible SOCKS5 service must already be running on loopback (default `127.0.0.1:9050`). A successful SOCKS5 handshake only proves that a proxy listener responds; it does not prove that Tor bootstrap has completed.
@@ -51,7 +51,7 @@ PYTHONPATH=src python -m torbridge.mcp
 
 ## Provider support
 
-Local STDIO configurations are provided for Codex, Claude Desktop, Cursor and VS Code. Gemini API hosts can use the local function-calling adapter. Cloud-only clients need a remote MCP endpoint or supported secure tunnel; TorBridge 0.1 does not provide a public relay.
+Local STDIO configurations are provided for Codex, Claude Desktop, Cursor and VS Code. Gemini API hosts can use the local function-calling adapter. OpenAI Responses/Chat Completions and documented OpenAI-compatible APIs such as DeepSeek have local function schemas and an execution adapter. Cloud-only clients need a remote MCP endpoint or supported secure tunnel; TorBridge 0.1 does not provide a public relay.
 
 ## Tests
 
