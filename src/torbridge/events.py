@@ -4,9 +4,10 @@ from __future__ import annotations
 import re
 import sqlite3
 import uuid
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 RUN_STATUSES = frozenset({"queued", "running", "paused", "completed", "failed", "cancelled"})
 MAX_EVENTS_PER_READ = 500
@@ -44,8 +45,20 @@ class ResearchEventStore:
         connection.execute("PRAGMA foreign_keys = ON")
         return connection
 
+    @contextmanager
+    def _connection(self) -> Iterator[sqlite3.Connection]:
+        connection = self._connect()
+        try:
+            yield connection
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            connection.close()
+
     def _initialize(self) -> None:
-        with self._connect() as connection:
+        with self._connection() as connection:
             connection.execute("PRAGMA journal_mode = WAL")
             connection.execute(
                 """CREATE TABLE IF NOT EXISTS research_runs (
@@ -81,7 +94,7 @@ class ResearchEventStore:
     def create_run(self, client_id: str | None = None) -> str:
         run_id = uuid.uuid4().hex
         timestamp = _now()
-        with self._connect() as connection:
+        with self._connection() as connection:
             connection.execute(
                 "INSERT INTO research_runs(run_id, client_id, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
                 (run_id, _redact(client_id, 120), "queued", timestamp, timestamp),
@@ -114,7 +127,7 @@ class ResearchEventStore:
         if byte_count is not None and byte_count < 0:
             raise ValueError("byte_count cannot be negative")
         timestamp = _now()
-        with self._connect() as connection:
+        with self._connection() as connection:
             exists = connection.execute("SELECT 1 FROM research_runs WHERE run_id = ?", (run_id,)).fetchone()
             if exists is None:
                 raise ValueError("Unknown research run")
@@ -137,7 +150,7 @@ class ResearchEventStore:
         if status not in RUN_STATUSES:
             raise ValueError("Invalid research run status")
         timestamp = _now()
-        with self._connect() as connection:
+        with self._connection() as connection:
             cursor = connection.execute(
                 "UPDATE research_runs SET status = ?, updated_at = ?, error_code = ? WHERE run_id = ?",
                 (status, timestamp, _redact(error_code, 100), run_id),
@@ -150,7 +163,7 @@ class ResearchEventStore:
             )
 
     def get_run(self, run_id: str) -> dict[str, Any] | None:
-        with self._connect() as connection:
+        with self._connection() as connection:
             row = connection.execute("SELECT * FROM research_runs WHERE run_id = ?", (run_id,)).fetchone()
             return dict(row) if row is not None else None
 
@@ -159,7 +172,7 @@ class ResearchEventStore:
             raise ValueError("after_event_id must be a non-negative integer")
         if not isinstance(limit, int) or not 1 <= limit <= MAX_EVENTS_PER_READ:
             raise ValueError(f"limit must be between 1 and {MAX_EVENTS_PER_READ}")
-        with self._connect() as connection:
+        with self._connection() as connection:
             rows = connection.execute(
                 """SELECT * FROM research_events
                    WHERE run_id = ? AND event_id > ? ORDER BY event_id ASC LIMIT ?""",
