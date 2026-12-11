@@ -33,6 +33,7 @@ pub enum BootstrapState {
 pub enum SocksState {
     Unknown,
     Unavailable,
+    Listening,
     Ready,
     Failed,
 }
@@ -43,6 +44,12 @@ pub struct StatusSnapshot {
     pub rpc: RpcState,
     pub bootstrap: BootstrapState,
     pub socks: SocksState,
+    #[serde(default)]
+    pub bootstrap_percent: Option<u8>,
+    #[serde(default)]
+    pub blocked_reason: Option<String>,
+    #[serde(default)]
+    pub error: Option<String>,
 }
 
 impl StatusSnapshot {
@@ -62,6 +69,9 @@ impl Default for StatusSnapshot {
             rpc: RpcState::Unavailable,
             bootstrap: BootstrapState::Unknown,
             socks: SocksState::Unavailable,
+            bootstrap_percent: None,
+            blocked_reason: None,
+            error: None,
         }
     }
 }

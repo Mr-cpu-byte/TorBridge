@@ -1,6 +1,7 @@
 use std::io::{self, BufRead, Write};
 
 use torbridge_arti::protocol::{PROTOCOL_VERSION, Request, Response, dispatch};
+use torbridge_arti::runtime::RuntimeManager;
 
 const MAX_FRAME_BYTES: usize = 64 * 1024;
 
@@ -66,6 +67,7 @@ fn run() -> io::Result<()> {
     let mut input = stdin.lock();
     let mut output = stdout.lock();
     let mut frame = Vec::new();
+    let mut runtime = RuntimeManager::from_environment();
 
     loop {
         match read_frame(&mut input, &mut frame)? {
@@ -84,7 +86,7 @@ fn run() -> io::Result<()> {
                 }
 
                 let response = match serde_json::from_slice::<Request>(&frame) {
-                    Ok(request) => dispatch(request),
+                    Ok(request) => dispatch(request, &mut runtime),
                     Err(_) => Response::failure(
                         "unknown".to_owned(),
                         "invalid_json",

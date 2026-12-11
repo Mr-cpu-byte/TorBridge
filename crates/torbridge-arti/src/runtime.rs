@@ -1,0 +1,248 @@
+//! Environment-configured Arti lifecycle and authoritative readiness status.
+use std::env;
+use std::fs;
+use std::net::{SocketAddr, TcpStream};
+use std::path::PathBuf;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use serde::Deserialize;
+
+use crate::process::{
+    ArtiLaunchConfig, ArtiSupervisor, SupervisorError, SystemArtiLauncher,
+    VerifiedArtiExecutable, write_managed_config,
+};
+use crate::rpc::ArtiRpcAdapter;
+use crate::status::{
+    BootstrapState, ProcessState, RpcState, SocksState, StatusSnapshot,
+};
+
+#[derive(Debug, Deserialize)]
+struct ArtiBundleManifest {
+    version: String,
+    features: Vec<String>,
+    sha256: String,
+}
+
+pub struct ArtiRuntime {
+    supervisor: ArtiSupervisor,
+    data_dir: PathBuf,
+}
+
+impl ArtiRuntime {
+    pub fn from_environment() -> Result<Self, String> {
+        let bundle_root = env::var_os("TORBRIDGE_ARTI_BUNDLE")
+            .map(PathBuf::from)
+            .ok_or_else(|| "Arti bundle is not configured".to_owned())?
+            .canonicalize()
+            .map_err(|_| "Arti bundle directory is unavailable".to_owned())?;
+
+        let manifest_path = bundle_root.join("arti-manifest.json");
+        let manifest_text = fs::read_to_string(&manifest_path)
+            .map_err(|_| "Arti bundle manifest is missing".to_owned())?;
+        let manifest: ArtiBundleManifest = serde_json::from_str(&manifest_text)
+            .map_err(|_| "Arti bundle manifest is invalid".to_owned())?;
+        if manifest.version.trim().is_empty() || !manifest.features.iter().any(|feature| feature == "rpc") {
+            return Err("Arti bundle must declare a version and the rpc build feature".to_owned());
+        }
+
+        let executable_name = if cfg!(windows) { "arti.exe" } else { "arti" };
+        let executable_path = bundle_root.join("bin").join(executable_name);
+        let executable = VerifiedArtiExecutable::verify(
+            &executable_path,
+            &bundle_root,
+            &manifest.sha256,
+        )
+        .map_err(|error| error.to_string())?;
+
+        let data_dir = env::var_os("TORBRIDGE_ARTI_DATA_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(default_data_dir);
+        let config_file = write_managed_config(&data_dir)
+            .map_err(|_| "Managed Arti configuration could not be prepared".to_owned())?;
+        let config = ArtiLaunchConfig::new(executable, config_file, &data_dir)
+            .map_err(|error| error.to_string())?;
+
+        Ok(Self {
+            supervisor: ArtiSupervisor::new(
+                SystemArtiLauncher::new(config),
+                Duration::from_secs(8),
+            ),
+            data_dir,
+        })
+    }
+
+    pub fn start(&mut self) -> Result<StatusSnapshot, String> {
+        match self.supervisor.start() {
+            Ok(_) | Err(SupervisorError::AlreadyRunning) => {}
+            Err(error) => return Err(error.to_string()),
+        }
+
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            let process = self.supervisor.poll().map_err(|error| error.to_string())?;
+            if process != ProcessState::Running {
+                return Err("Arti exited before its local RPC endpoint became ready".to_owned());
+            }
+            if ArtiRpcAdapter::connect_with_data_dir(&self.data_dir).is_ok() {
+                return Ok(self.status());
+            }
+            if Instant::now() >= deadline {
+                return Err("Arti local RPC endpoint did not become ready before timeout".to_owned());
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    pub fn status(&mut self) -> StatusSnapshot {
+        let process = self.supervisor.poll().unwrap_or(ProcessState::Failed);
+        let mut snapshot = StatusSnapshot {
+            process,
+            ..StatusSnapshot::default()
+        };
+        if process != ProcessState::Running {
+            if process == ProcessState::Failed {
+                snapshot.error = Some("Arti process exited unexpectedly".to_owned());
+            }
+            return snapshot;
+        }
+
+        let socks_reachable = socks_listener_reachable();
+        match ArtiRpcAdapter::connect_with_data_dir(&self.data_dir) {
+            Ok(adapter) => {
+                snapshot.rpc = RpcState::Ready;
+                match adapter.status() {
+                    Ok(bootstrap) => {
+                        snapshot.bootstrap = if bootstrap.ready {
+                            BootstrapState::Ready
+                        } else if bootstrap.blocked.is_some() {
+                            BootstrapState::Blocked
+                        } else {
+                            BootstrapState::Bootstrapping
+                        };
+                        snapshot.bootstrap_percent =
+                            Some((bootstrap.fraction * 100.0).round() as u8);
+                        snapshot.blocked_reason = bootstrap.blocked;
+                    }
+                    Err(error) => {
+                        snapshot.bootstrap = BootstrapState::Unknown;
+                        snapshot.error = Some(error.to_string());
+                    }
+                }
+            }
+            Err(error) => {
+                snapshot.rpc = RpcState::Connecting;
+                snapshot.error = Some(error.to_string());
+            }
+        }
+
+        if socks_reachable {
+            snapshot.socks = if snapshot.bootstrap == BootstrapState::Ready {
+                SocksState::Ready
+            } else {
+                SocksState::Listening
+            };
+        }
+        snapshot
+    }
+
+    pub fn stop(&mut self) -> Result<StatusSnapshot, String> {
+        let process = self.supervisor.stop().map_err(|error| error.to_string())?;
+        Ok(StatusSnapshot {
+            process,
+            ..StatusSnapshot::default()
+        })
+    }
+}
+
+pub struct RuntimeManager {
+    runtime: Option<ArtiRuntime>,
+    configuration_error: Option<String>,
+}
+
+impl RuntimeManager {
+    pub fn from_environment() -> Self {
+        match ArtiRuntime::from_environment() {
+            Ok(runtime) => Self {
+                runtime: Some(runtime),
+                configuration_error: None,
+            },
+            Err(error) => Self {
+                runtime: None,
+                configuration_error: Some(error),
+            },
+        }
+    }
+
+    pub fn unconfigured(message: impl Into<String>) -> Self {
+        Self {
+            runtime: None,
+            configuration_error: Some(message.into()),
+        }
+    }
+
+    pub fn status(&mut self) -> StatusSnapshot {
+        if let Some(runtime) = self.runtime.as_mut() {
+            runtime.status()
+        } else {
+            let mut status = StatusSnapshot::default();
+            status.error = self.configuration_error.clone();
+            status
+        }
+    }
+
+    pub fn start(&mut self) -> Result<StatusSnapshot, String> {
+        match self.runtime.as_mut() {
+            Some(runtime) => runtime.start(),
+            None => Err(self
+                .configuration_error
+                .clone()
+                .unwrap_or_else(|| "Arti runtime is not configured".to_owned())),
+        }
+    }
+
+    pub fn stop(&mut self) -> Result<StatusSnapshot, String> {
+        match self.runtime.as_mut() {
+            Some(runtime) => runtime.stop(),
+            None => Err(self
+                .configuration_error
+                .clone()
+                .unwrap_or_else(|| "Arti runtime is not configured".to_owned())),
+        }
+    }
+}
+
+fn socks_listener_reachable() -> bool {
+    let address: SocketAddr = "127.0.0.1:9150".parse().expect("static loopback address");
+    TcpStream::connect_timeout(&address, Duration::from_millis(250)).is_ok()
+}
+
+fn default_data_dir() -> PathBuf {
+    if cfg!(windows) {
+        env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| env::current_dir().unwrap_or_else(|_| PathBuf::from(".")))
+            .join("TorBridge")
+            .join("arti")
+    } else if cfg!(target_os = "macos") {
+        env::var_os("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join("Library")
+            .join("Application Support")
+            .join("TorBridge")
+            .join("arti")
+    } else {
+        env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                env::var_os("HOME")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| PathBuf::from("."))
+                    .join(".local")
+                    .join("share")
+            })
+            .join("torbridge")
+            .join("arti")
+    }
+}

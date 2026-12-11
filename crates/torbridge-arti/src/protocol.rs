@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::runtime::RuntimeManager;
 use crate::status::StatusSnapshot;
 
 pub const PROTOCOL_VERSION: u16 = 1;
@@ -57,7 +58,7 @@ impl Response {
     }
 }
 
-pub fn dispatch(request: Request) -> Response {
+pub fn dispatch(request: Request, runtime: &mut RuntimeManager) -> Response {
     if request.protocol_version != PROTOCOL_VERSION {
         return Response::failure(
             request.request_id,
@@ -80,19 +81,28 @@ pub fn dispatch(request: Request) -> Response {
             json!({
                 "component": "torbridge-arti",
                 "version": env!("CARGO_PKG_VERSION"),
-                "stage": "scaffold"
+                "stage": "managed_arti"
             }),
         ),
         "status" => {
             let status =
-                serde_json::to_value(StatusSnapshot::default()).unwrap_or_else(|_| json!({}));
+                serde_json::to_value(runtime.status()).unwrap_or_else(|_| json!({}));
             Response::success(request.request_id, status)
         }
-        "start" | "stop" | "shutdown" => Response::failure(
-            request.request_id,
-            "operation_not_implemented",
-            "Arti process management is not implemented in this scaffold.",
-        ),
+        "start" => match runtime.start() {
+            Ok(status) => {
+                let value = serde_json::to_value(status).unwrap_or_else(|_| json!({}));
+                Response::success(request.request_id, value)
+            }
+            Err(message) => Response::failure(request.request_id, "arti_start_failed", &message),
+        },
+        "stop" | "shutdown" => match runtime.stop() {
+            Ok(status) => {
+                let value = serde_json::to_value(status).unwrap_or_else(|_| json!({}));
+                Response::success(request.request_id, value)
+            }
+            Err(message) => Response::failure(request.request_id, "arti_stop_failed", &message),
+        },
         _ => Response::failure(
             request.request_id,
             "unknown_operation",
