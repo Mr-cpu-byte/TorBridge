@@ -1,5 +1,5 @@
 use serde_json::json;
-use torbridge_arti::rpc::{build_rpc_request, RpcBootstrapStatus};
+use torbridge_arti::rpc::{RpcBootstrapStatus, build_rpc_request};
 
 #[test]
 fn parses_ready_bootstrap_status() {
