@@ -10,6 +10,15 @@ from pathlib import Path
 from typing import Any, Iterator
 
 RUN_STATUSES = frozenset({"queued", "running", "paused", "completed", "partial", "failed", "cancelled"})
+RUN_TRANSITIONS = {
+    "queued": frozenset({"running", "failed", "cancelled"}),
+    "running": frozenset({"paused", "completed", "partial", "failed", "cancelled"}),
+    "paused": frozenset({"running", "completed", "partial", "failed", "cancelled"}),
+    "completed": frozenset(),
+    "partial": frozenset(),
+    "failed": frozenset(),
+    "cancelled": frozenset(),
+}
 MAX_EVENTS_PER_READ = 500
 MAX_PREVIEW_CHARS = 300
 _SECRET_RE = re.compile(
@@ -151,12 +160,20 @@ class ResearchEventStore:
             raise ValueError("Invalid research run status")
         timestamp = _now()
         with self._connection() as connection:
-            cursor = connection.execute(
+            row = connection.execute(
+                "SELECT status FROM research_runs WHERE run_id = ?", (run_id,)
+            ).fetchone()
+            if row is None:
+                raise ValueError("Unknown research run")
+            current = row["status"]
+            if current == status:
+                return
+            if status not in RUN_TRANSITIONS.get(current, frozenset()):
+                raise ValueError(f"Invalid research run transition: {current} -> {status}")
+            connection.execute(
                 "UPDATE research_runs SET status = ?, updated_at = ?, error_code = ? WHERE run_id = ?",
                 (status, timestamp, _redact(error_code, 100), run_id),
             )
-            if cursor.rowcount == 0:
-                raise ValueError("Unknown research run")
             connection.execute(
                 "INSERT INTO research_events(run_id, timestamp, event_type, status, error_code) VALUES (?, ?, ?, ?, ?)",
                 (run_id, timestamp, "run_status_changed", status, _redact(error_code, 100)),
