@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import re
 import time
+from dataclasses import dataclass, field
 from collections import OrderedDict
 from html import unescape
 from typing import Any, Awaitable, Callable
@@ -19,6 +20,20 @@ DEFAULT_SOURCE_CONCURRENCY = 2
 MAX_RESULT_CHARS = 20_000
 MAX_CACHED_RESULTS = 20
 _TITLE_RE = re.compile(r"<title[^>]*>(.*?)</title\s*>", re.IGNORECASE | re.DOTALL)
+
+
+@dataclass
+class _RunControl:
+    """In-memory scheduling controls for one bounded research run."""
+
+    urls: list[str]
+    resume_event: asyncio.Event = field(default_factory=asyncio.Event)
+    cancel_event: asyncio.Event = field(default_factory=asyncio.Event)
+    started_event: asyncio.Event = field(default_factory=asyncio.Event)
+    dispatch_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    next_index: int = 0
+    started_indices: set[int] = field(default_factory=set)
+    results: list[dict[str, Any] | None] = field(default_factory=list)
 
 
 class ResearchService:
@@ -40,11 +55,13 @@ class ResearchService:
         if not 1 <= max_concurrent_sources <= MAX_RESEARCH_SOURCES:
             raise ValueError("Source concurrency must be between 1 and the maximum source count")
         self.store = store
+        self.store.recover_interrupted_runs()
         self.fetcher = fetcher or (
             lambda url: socks5_http_get(url, proxy_host=proxy_host, proxy_port=proxy_port)
         )
         self.max_concurrent_sources = max_concurrent_sources
         self._tasks: dict[str, asyncio.Task[None]] = {}
+        self._controls: dict[str, _RunControl] = {}
         self._results: OrderedDict[str, dict[str, Any]] = OrderedDict()
 
     def start_fetch(self, url: str, client_id: str | None = None) -> dict[str, Any]:
@@ -80,8 +97,11 @@ class ResearchService:
             status="running", preview=f"Starting research across {len(validated)} sources",
         )
         self.store.set_run_status(run_id, "running")
+        control = _RunControl(urls=validated, results=[None] * len(validated))
+        control.resume_event.set()
+        self._controls[run_id] = control
         task = asyncio.create_task(
-            self._execute_research(run_id, validated),
+            self._execute_research(run_id, control),
             name=f"torbridge-research-{run_id}",
         )
         self._tasks[run_id] = task
@@ -147,40 +167,88 @@ class ResearchService:
         finally:
             semaphore.release()
 
-    async def _execute_research(self, run_id: str, urls: list[str]) -> None:
+    async def _execute_research(self, run_id: str, control: _RunControl) -> None:
+        control.started_event.set()
         semaphore = asyncio.Semaphore(self.max_concurrent_sources)
+
+        async def worker() -> None:
+            while True:
+                await control.resume_event.wait()
+                async with control.dispatch_lock:
+                    if control.cancel_event.is_set():
+                        return
+                    if not control.resume_event.is_set():
+                        continue
+                    if control.next_index >= len(control.urls):
+                        return
+                    index = control.next_index
+                    control.next_index += 1
+                    control.started_indices.add(index)
+
+                source = await self._fetch_source(run_id, control.urls[index], semaphore)
+                control.results[index] = source
+
         try:
-            sources = await asyncio.gather(
-                *(self._fetch_source(run_id, url, semaphore) for url in urls)
-            )
+            workers = [
+                asyncio.create_task(worker(), name=f"torbridge-worker-{run_id}-{index}")
+                for index in range(min(self.max_concurrent_sources, len(control.urls)))
+            ]
+            await asyncio.gather(*workers)
+            if control.cancel_event.is_set():
+                raise asyncio.CancelledError
+
+            sources = [
+                source if source is not None else {"url": url, "status": "not_started"}
+                for url, source in zip(control.urls, control.results)
+            ]
             successful = sum(source["status"] == "completed" for source in sources)
-            failed = len(sources) - successful
-            if successful == 0:
-                status = "failed"
-            elif failed:
-                status = "partial"
-            else:
-                status = "completed"
+            failed = sum(source["status"] == "failed" for source in sources)
+            status = "failed" if successful == 0 else "partial" if failed else "completed"
             result = {
                 "run_id": run_id,
                 "status": status,
                 "successful_sources": successful,
                 "failed_sources": failed,
+                "cancelled_sources": 0,
+                "not_started_sources": 0,
                 "sources": sources,
-                # Keep the old single-source text field for 0.2a clients.
                 "text": sources[0].get("text", "") if len(sources) == 1 else "",
             }
-            self._results[run_id] = result
-            self._results.move_to_end(run_id)
-            while len(self._results) > MAX_CACHED_RESULTS:
-                self._results.popitem(last=False)
+            self._cache_result(run_id, result)
             self.store.append_event(
                 run_id, "research_completed", tool="research_start", status=status,
                 preview=f"{successful} source(s) completed; {failed} source(s) failed",
             )
             self.store.set_run_status(run_id, status)
         except asyncio.CancelledError:
-            self.store.append_event(run_id, "research_cancelled", tool="research_start", status="cancelled")
+            sources = []
+            for index, url in enumerate(control.urls):
+                source = control.results[index]
+                if source is None:
+                    source = {
+                        "url": url,
+                        "status": "cancelled" if index in control.started_indices else "not_started",
+                    }
+                sources.append(source)
+            successful = sum(source["status"] == "completed" for source in sources)
+            failed = sum(source["status"] == "failed" for source in sources)
+            cancelled = sum(source["status"] == "cancelled" for source in sources)
+            not_started = sum(source["status"] == "not_started" for source in sources)
+            result = {
+                "run_id": run_id,
+                "status": "cancelled",
+                "successful_sources": successful,
+                "failed_sources": failed,
+                "cancelled_sources": cancelled,
+                "not_started_sources": not_started,
+                "sources": sources,
+                "text": sources[0].get("text", "") if len(sources) == 1 else "",
+            }
+            self._cache_result(run_id, result)
+            self.store.append_event(
+                run_id, "research_cancelled", tool="research_start", status="cancelled",
+                preview=f"Cancelled; {successful} source(s) completed, {not_started} not started",
+            )
             self.store.set_run_status(run_id, "cancelled")
             raise
         except Exception as exc:
@@ -192,6 +260,13 @@ class ResearchService:
             self.store.set_run_status(run_id, "failed", error_code=type(exc).__name__)
         finally:
             self._tasks.pop(run_id, None)
+            self._controls.pop(run_id, None)
+
+    def _cache_result(self, run_id: str, result: dict[str, Any]) -> None:
+        self._results[run_id] = result
+        self._results.move_to_end(run_id)
+        while len(self._results) > MAX_CACHED_RESULTS:
+            self._results.popitem(last=False)
 
     def get_run_status(self, run_id: str, after_event_id: int = 0, limit: int = 100) -> dict[str, Any]:
         run = self.store.get_run(run_id)
@@ -206,7 +281,7 @@ class ResearchService:
         run = self.store.get_run(run_id)
         if run is None:
             raise ValueError("Unknown research run")
-        if run["status"] not in {"completed", "partial", "failed"}:
+        if run["status"] not in {"completed", "partial", "failed", "cancelled"}:
             raise ValueError("Research result is not ready")
         result = self._results.get(run_id)
         if result is None:
@@ -219,12 +294,62 @@ class ResearchService:
             }
         return {"available": True, **result}
 
+    async def pause_run(self, run_id: str) -> dict[str, Any]:
+        run = self.store.get_run(run_id)
+        if run is None:
+            raise ValueError("Unknown research run")
+        if run["status"] != "running":
+            return self.get_run_status(run_id)
+        control = self._controls.get(run_id)
+        if control is None:
+            return self.get_run_status(run_id)
+
+        async with control.dispatch_lock:
+            current = self.store.get_run(run_id)
+            if current is not None and current["status"] == "running" and not control.cancel_event.is_set():
+                control.resume_event.clear()
+                self.store.append_event(
+                    run_id, "research_paused", tool="research_run_control", status="paused",
+                    preview="New source scheduling paused; in-flight sources may finish",
+                )
+                self.store.set_run_status(run_id, "paused")
+        return self.get_run_status(run_id)
+
+    async def resume_run(self, run_id: str) -> dict[str, Any]:
+        run = self.store.get_run(run_id)
+        if run is None:
+            raise ValueError("Unknown research run")
+        if run["status"] != "paused":
+            return self.get_run_status(run_id)
+        control = self._controls.get(run_id)
+        if control is None:
+            return self.get_run_status(run_id)
+
+        async with control.dispatch_lock:
+            current = self.store.get_run(run_id)
+            if current is not None and current["status"] == "paused" and not control.cancel_event.is_set():
+                control.resume_event.set()
+                self.store.append_event(
+                    run_id, "research_resumed", tool="research_run_control", status="running",
+                    preview="Research scheduling resumed for remaining sources",
+                )
+                self.store.set_run_status(run_id, "running")
+        return self.get_run_status(run_id)
+
     async def cancel_run(self, run_id: str) -> dict[str, Any]:
         run = self.store.get_run(run_id)
         if run is None:
             raise ValueError("Unknown research run")
+        if run["status"] in {"completed", "partial", "failed", "cancelled"}:
+            return self.get_run_status(run_id)
+
+        control = self._controls.get(run_id)
         task = self._tasks.get(run_id)
-        if task is not None and not task.done():
+        if control is not None and task is not None and not task.done():
+            async with control.dispatch_lock:
+                control.cancel_event.set()
+                control.resume_event.set()
+            await control.started_event.wait()
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
         return self.get_run_status(run_id)
