@@ -82,6 +82,8 @@ class ResearchEventStoreTests(unittest.TestCase):
             self.store.set_run_status(run_id, "doing-something-unknown")
         self.store.set_run_status(run_id, "running")
         self.assertEqual(self.store.get_run(run_id)["status"], "running")
+        self.store.set_run_status(run_id, "partial")
+        self.assertEqual(self.store.get_run(run_id)["status"], "partial")
 
 
 if __name__ == "__main__":
