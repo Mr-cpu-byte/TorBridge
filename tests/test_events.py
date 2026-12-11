@@ -1,3 +1,4 @@
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -57,6 +58,23 @@ class ResearchEventStoreTests(unittest.TestCase):
         self.assertNotIn("abc123", event["url"])
         self.assertIn("[REDACTED]", event["query"])
         self.assertLessEqual(len(event["preview"]), 300)
+
+    def test_database_connections_are_closed_after_each_operation(self):
+        class TrackingStore(ResearchEventStore):
+            def __init__(self, path):
+                self.connections = []
+                super().__init__(path)
+
+            def _connect(self):
+                connection = super()._connect()
+                self.connections.append(connection)
+                return connection
+
+        store = TrackingStore(self.db)
+        store.create_run()
+        for connection in store.connections:
+            with self.assertRaises(sqlite3.ProgrammingError):
+                connection.execute("SELECT 1")
 
     def test_run_status_is_validated(self):
         run_id = self.store.create_run()
