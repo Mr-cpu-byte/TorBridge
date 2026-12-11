@@ -29,7 +29,7 @@ impl fmt::Display for RpcAdapterError {
             }
             Self::ConnectDirectoryMissing => {
                 "The managed Arti RPC connect directory is missing or empty"
-            },
+            }
             Self::ConnectionFailed => "Unable to connect to the managed local Arti RPC endpoint",
             Self::SessionUnavailable => "Arti RPC did not provide an authenticated session",
             Self::MissingClientId => "Arti RPC did not return a client object identifier",
