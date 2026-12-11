@@ -65,6 +65,21 @@ class ResearchControlTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["status"], "completed")
         self.assertEqual([source["status"] for source in result["sources"]], ["completed"] * 3)
 
+    async def test_recovery_marks_interrupted_runs_failed(self):
+        running = self.store.create_run()
+        paused = self.store.create_run()
+        self.store.set_run_status(running, "running")
+        self.store.set_run_status(paused, "paused")
+
+        ResearchService(self.store, fetcher=lambda url: None)
+
+        for run_id in (running, paused):
+            run = self.store.get_run(run_id)
+            self.assertEqual(run["status"], "failed")
+            self.assertEqual(run["error_code"], "process_interrupted")
+            events = self.store.get_events(run_id)
+            self.assertIn("research_interrupted", [event["event_type"] for event in events])
+
     async def test_cancel_is_terminal_and_does_not_schedule_pending_sources(self):
         urls = [
             "https://docs.python.org/",
