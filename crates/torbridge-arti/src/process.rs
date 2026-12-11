@@ -4,9 +4,9 @@ use crate::status::ProcessState;
 use sha2::{Digest, Sha256};
 use std::fmt;
 use std::fs;
-use std::io::Read;
 #[cfg(unix)]
 use std::io;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::thread::{self, JoinHandle};
@@ -36,11 +36,17 @@ impl fmt::Display for SupervisorError {
             Self::AlreadyRunning => "The managed Arti process is already running",
             Self::LaunchFailed => "The managed Arti process could not be started",
             Self::ProcessIo => "The managed Arti process could not be controlled",
-            Self::BinaryNotInBundle => "The Arti executable is missing or outside the application bundle",
+            Self::BinaryNotInBundle => {
+                "The Arti executable is missing or outside the application bundle"
+            },
             Self::BinaryNotExecutable => "The packaged Arti file is not executable",
             Self::InvalidManifest => "The packaged Arti checksum manifest is invalid",
-            Self::BinaryHashMismatch => "The packaged Arti executable failed integrity verification",
-            Self::ConfigOutsideDataDir => "The Arti configuration is outside its managed data directory",
+            Self::BinaryHashMismatch => {
+                "The packaged Arti executable failed integrity verification"
+            }
+            Self::ConfigOutsideDataDir => {
+                "The Arti configuration is outside its managed data directory"
+            },
             Self::ConfigMissing => "The managed Arti configuration file is missing",
         };
         formatter.write_str(message)
@@ -222,7 +228,9 @@ impl VerifiedArtiExecutable {
         let mut hasher = Sha256::new();
         let mut buffer = [0_u8; 8192];
         loop {
-            let count = file.read(&mut buffer).map_err(|_| SupervisorError::ProcessIo)?;
+            let count = file
+                .read(&mut buffer)
+                .map_err(|_| SupervisorError::ProcessIo)?;
             if count == 0 {
                 break;
             }
@@ -252,7 +260,10 @@ pub struct ArtiLaunchConfig {
 /// the SOCKS listener is restricted to IPv4 loopback.
 pub fn write_managed_config(data_dir: impl AsRef<Path>) -> Result<PathBuf, SupervisorError> {
     fs::create_dir_all(data_dir.as_ref()).map_err(|_| SupervisorError::ProcessIo)?;
-    let data_dir = data_dir.as_ref().canonicalize().map_err(|_| SupervisorError::ProcessIo)?;
+    let data_dir = data_dir
+        .as_ref()
+        .canonicalize()
+        .map_err(|_| SupervisorError::ProcessIo)?;
     let config_file = data_dir.join("arti.toml");
     let config = "[proxy]\nsocks_listen = [\"127.0.0.1:9150\"]\n\n[rpc]\nenable = true\n";
     fs::write(&config_file, config).map_err(|_| SupervisorError::ProcessIo)?;
@@ -349,11 +360,16 @@ impl SystemChild {
 
 impl ManagedChild for SystemChild {
     fn try_wait(&mut self) -> Result<Option<ProcessExit>, SupervisorError> {
-        let status = self.child.try_wait().map_err(|_| SupervisorError::ProcessIo)?;
+        let status = self
+            .child
+            .try_wait()
+            .map_err(|_| SupervisorError::ProcessIo)?;
         if status.is_some() {
             self.join_output_threads();
         }
-        Ok(status.map(|status| ProcessExit { code: status.code() }))
+        Ok(status.map(|status| ProcessExit {
+            code: status.code(),
+        }))
     }
 
     fn request_shutdown(&mut self) -> Result<(), SupervisorError> {
@@ -385,7 +401,9 @@ impl ManagedChild for SystemChild {
     fn wait(&mut self) -> Result<ProcessExit, SupervisorError> {
         let status = self.child.wait().map_err(|_| SupervisorError::ProcessIo)?;
         self.join_output_threads();
-        Ok(ProcessExit { code: status.code() })
+        Ok(ProcessExit {
+            code: status.code(),
+        })
     }
 }
 
