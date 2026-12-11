@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "torbridge"
+version = "0.1.0"
+description = "Local read-only MCP connector for documentation browsing through a SOCKS5 proxy"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "TorBridge contributors" }]
+dependencies = []
+
+[project.scripts]
+torbridge = "torbridge.cli:main"
+torbridge-mcp = "torbridge.mcp:main"
+torbridge-gui = "torbridge.gui:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
