@@ -76,6 +76,26 @@ class ResearchEventStoreTests(unittest.TestCase):
             with self.assertRaises(sqlite3.ProgrammingError):
                 connection.execute("SELECT 1")
 
+
+    def test_run_status_transitions_are_validated_and_idempotent(self):
+        run_id = self.store.create_run()
+        self.store.set_run_status(run_id, "running")
+        self.store.set_run_status(run_id, "running")
+        self.assertEqual(
+            sum(event["event_type"] == "run_status_changed" for event in self.store.get_events(run_id)),
+            1,
+        )
+        self.store.set_run_status(run_id, "paused")
+        self.store.set_run_status(run_id, "running")
+        self.store.set_run_status(run_id, "partial")
+        with self.assertRaises(ValueError):
+            self.store.set_run_status(run_id, "running")
+
+    def test_queued_run_cannot_skip_directly_to_completed(self):
+        run_id = self.store.create_run()
+        with self.assertRaises(ValueError):
+            self.store.set_run_status(run_id, "completed")
+
     def test_run_status_is_validated(self):
         run_id = self.store.create_run()
         with self.assertRaises(ValueError):
