@@ -1,6 +1,6 @@
 use serde_json::json;
 use torbridge_arti::{
-    protocol::{dispatch, Request},
+    protocol::{Request, dispatch},
     status::{BootstrapState, ProcessState, RpcState, SocksState, StatusSnapshot},
 };
 
