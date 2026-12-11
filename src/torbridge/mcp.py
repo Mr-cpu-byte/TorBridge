@@ -117,8 +117,7 @@ def load_research_app_html() -> str:
 def build_sdk_server(*, data_dir: str | Path | None = None, research_service: ResearchService | None = None):
     """Build the official MCP Python SDK server with the MCP Apps research view."""
     from mcp.server.apps import Apps, client_supports_apps
-    from mcp.server.mcpserver import MCPServer as SDKMCPServer
-    from mcp.server.mcpserver.context import Context
+    from mcp.server.mcpserver import MCPServer as SDKMCPServer, Context
 
     proxy = MCPServer()
     if research_service is None:
