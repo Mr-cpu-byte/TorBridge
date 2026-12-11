@@ -1,18 +1,120 @@
 [
   {
     "name": "tor_connection_status",
-    "description": "Check whether the user's local TorBridge SOCKS5 proxy accepts a SOCKS5 handshake. This does not prove Tor bootstrap is complete.",
-    "parameters": { "type": "OBJECT", "properties": {}, "required": [] }
+    "description": "Check whether the local SOCKS5 proxy accepts a handshake. This does not prove Tor bootstrap is complete.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {},
+      "required": []
+    }
   },
   {
     "name": "tor_fetch_page",
-    "description": "Read one public technical-documentation page over the user's local TorBridge SOCKS5 proxy. Allowlisted hosts only; GET only; no redirects, login, forms, uploads, downloads, or state changes.",
+    "description": "Read one public technical-documentation page through the local SOCKS5 proxy. Allowlisted hosts only; GET only; no redirects, login, forms, uploads, downloads, onion services or writes.",
     "parameters": {
       "type": "OBJECT",
       "properties": {
-        "url": { "type": "STRING", "description": "HTTP(S) URL on an allowlisted technical-documentation host." }
+        "url": {
+          "type": "STRING",
+          "description": "HTTP(S) URL on an allowlisted technical-documentation host."
+        }
       },
-      "required": ["url"]
+      "required": [
+        "url"
+      ]
+    }
+  },
+  {
+    "name": "research_start",
+    "description": "Start a bounded research run for 1 to 5 distinct allowlisted public technical-documentation URLs. At most two sources are fetched concurrently. Returns a run ID immediately.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "urls": {
+          "type": "ARRAY",
+          "items": {
+            "type": "STRING",
+            "description": "HTTP(S) URL on an allowlisted technical-documentation host."
+          },
+          "minItems": 1,
+          "maxItems": 5,
+          "description": "1 to 5 distinct source URLs."
+        }
+      },
+      "required": [
+        "urls"
+      ]
+    }
+  },
+  {
+    "name": "research_run_status",
+    "description": "Get the persistent status and ordered observable events for a research run. Use after_event_id 0 and limit 100 for the initial view.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "run_id": {
+          "type": "STRING",
+          "description": "Research run identifier."
+        },
+        "after_event_id": {
+          "type": "INTEGER",
+          "minimum": 0,
+          "description": "Return events after this ID; use 0 for all recent events."
+        },
+        "limit": {
+          "type": "INTEGER",
+          "minimum": 1,
+          "maximum": 500,
+          "description": "Maximum events to return; use 100 initially."
+        }
+      },
+      "required": [
+        "run_id",
+        "after_event_id",
+        "limit"
+      ]
+    }
+  },
+  {
+    "name": "research_run_result",
+    "description": "Get bounded text and per-source outcomes for a completed, partial, failed or cancelled research run.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "run_id": {
+          "type": "STRING",
+          "description": "Research run identifier."
+        }
+      },
+      "required": [
+        "run_id"
+      ]
+    }
+  },
+  {
+    "name": "research_run_control_text",
+    "description": "Pause, resume or cancel a research run. Pause stops scheduling new sources; in-flight sources may finish.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "run_id": {
+          "type": "STRING",
+          "description": "Research run identifier."
+        },
+        "action": {
+          "type": "STRING",
+          "enum": [
+            "pause",
+            "resume",
+            "cancel"
+          ],
+          "description": "Requested control action."
+        }
+      },
+      "required": [
+        "run_id",
+        "action"
+      ]
     }
   }
 ]

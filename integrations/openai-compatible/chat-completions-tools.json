@@ -3,7 +3,7 @@
     "type": "function",
     "function": {
       "name": "tor_connection_status",
-      "description": "Check whether the local TorBridge SOCKS5 proxy accepts a handshake. This does not prove Tor bootstrap is complete.",
+      "description": "Check whether the local SOCKS5 proxy accepts a handshake. This does not prove Tor bootstrap is complete.",
       "parameters": {
         "type": "object",
         "properties": {},
@@ -17,7 +17,7 @@
     "type": "function",
     "function": {
       "name": "tor_fetch_page",
-      "description": "Read one public technical-documentation page through the local TorBridge SOCKS5 proxy. Allowlisted hosts only; GET only; no redirects, login, forms, uploads, downloads or writes.",
+      "description": "Read one public technical-documentation page through the local SOCKS5 proxy. Allowlisted hosts only; GET only; no redirects, login, forms, uploads, downloads, onion services or writes.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -26,7 +26,122 @@
             "description": "HTTP(S) URL on an allowlisted technical-documentation host."
           }
         },
-        "required": ["url"],
+        "required": [
+          "url"
+        ],
+        "additionalProperties": false
+      },
+      "strict": true
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "research_start",
+      "description": "Start a bounded research run for 1 to 5 distinct allowlisted public technical-documentation URLs. At most two sources are fetched concurrently. Returns a run ID immediately.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "urls": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "description": "HTTP(S) URL on an allowlisted technical-documentation host."
+            },
+            "minItems": 1,
+            "maxItems": 5,
+            "description": "1 to 5 distinct source URLs."
+          }
+        },
+        "required": [
+          "urls"
+        ],
+        "additionalProperties": false
+      },
+      "strict": true
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "research_run_status",
+      "description": "Get the persistent status and ordered observable events for a research run. Use after_event_id 0 and limit 100 for the initial view.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "description": "Research run identifier."
+          },
+          "after_event_id": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Return events after this ID; use 0 for all recent events."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500,
+            "description": "Maximum events to return; use 100 initially."
+          }
+        },
+        "required": [
+          "run_id",
+          "after_event_id",
+          "limit"
+        ],
+        "additionalProperties": false
+      },
+      "strict": true
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "research_run_result",
+      "description": "Get bounded text and per-source outcomes for a completed, partial, failed or cancelled research run.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "description": "Research run identifier."
+          }
+        },
+        "required": [
+          "run_id"
+        ],
+        "additionalProperties": false
+      },
+      "strict": true
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "research_run_control_text",
+      "description": "Pause, resume or cancel a research run. Pause stops scheduling new sources; in-flight sources may finish.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "description": "Research run identifier."
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "pause",
+              "resume",
+              "cancel"
+            ],
+            "description": "Requested control action."
+          }
+        },
+        "required": [
+          "run_id",
+          "action"
+        ],
         "additionalProperties": false
       },
       "strict": true

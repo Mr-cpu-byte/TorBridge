@@ -198,9 +198,17 @@ def build_sdk_server(*, data_dir: str | Path | None = None, research_service: Re
         name="research_run_status",
         description="Get the persistent status and ordered observable events for a TorBridge research run.",
     )
-    def research_run_status(run_id: str, after_event_id: int = 0) -> str:
+    def research_run_status(
+        run_id: str,
+        after_event_id: int = 0,
+        limit: int = 100,
+    ) -> str:
         return json.dumps(
-            research_service.get_run_status(run_id, after_event_id=after_event_id),
+            research_service.get_run_status(
+                run_id,
+                after_event_id=after_event_id,
+                limit=limit,
+            ),
             ensure_ascii=False,
         )
 
