@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
-RUN_STATUSES = frozenset({"queued", "running", "paused", "completed", "failed", "cancelled"})
+RUN_STATUSES = frozenset({"queued", "running", "paused", "completed", "partial", "failed", "cancelled"})
 MAX_EVENTS_PER_READ = 500
 MAX_PREVIEW_CHARS = 300
 _SECRET_RE = re.compile(
