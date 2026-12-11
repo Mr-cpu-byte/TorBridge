@@ -152,11 +152,7 @@ impl ArtiSupervisor {
         }
 
         // Check before signalling: the process may have exited since the last poll.
-        let initial_exit = self
-            .child
-            .as_mut()
-            .expect("child checked")
-            .try_wait()?;
+        let initial_exit = self.child.as_mut().expect("child checked").try_wait()?;
         if let Some(exit) = initial_exit {
             self.last_exit = Some(exit);
             self.child = None;
