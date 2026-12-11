@@ -1,8 +1,8 @@
 use std::collections::VecDeque;
 use std::fs;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use sha2::{Digest, Sha256};
@@ -23,10 +23,14 @@ struct FakeChild {
 impl ManagedChild for FakeChild {
     fn try_wait(&mut self) -> Result<Option<ProcessExit>, SupervisorError> {
         if self.killed {
-            return Ok(Some(ProcessExit { code: Some(137) }));
+            return Ok(Some(ProcessExit {
+                code: Some(137),
+            }));
         }
         match self.checks_before_exit {
-            Some(0) => Ok(Some(ProcessExit { code: Some(self.exit_code) })),
+            Some(0) => Ok(Some(ProcessExit {
+                code: Some(self.exit_code),
+            })),
             Some(remaining) => {
                 self.checks_before_exit = Some(remaining - 1);
                 Ok(None)
@@ -47,7 +51,9 @@ impl ManagedChild for FakeChild {
     }
 
     fn wait(&mut self) -> Result<ProcessExit, SupervisorError> {
-        Ok(ProcessExit { code: Some(if self.killed { 137 } else { self.exit_code }) })
+        Ok(ProcessExit {
+            code: Some(if self.killed { 137 } else { self.exit_code }),
+        })
     }
 }
 
@@ -65,11 +71,10 @@ impl ProcessLauncher for FakeLauncher {
     }
 }
 
-fn fake_child(checks_before_exit: Option<usize>, exit_code: i32) -> (
-    Box<dyn ManagedChild>,
-    Arc<AtomicUsize>,
-    Arc<AtomicUsize>,
-) {
+fn fake_child(
+    checks_before_exit: Option<usize>,
+    exit_code: i32,
+) -> (Box<dyn ManagedChild>, Arc<AtomicUsize>, Arc<AtomicUsize>) {
     let shutdown_count = Arc::new(AtomicUsize::new(0));
     let kill_count = Arc::new(AtomicUsize::new(0));
     let child = FakeChild {
@@ -82,18 +87,20 @@ fn fake_child(checks_before_exit: Option<usize>, exit_code: i32) -> (
     (Box::new(child), shutdown_count, kill_count)
 }
 
-fn supervisor_with(
-    children: Vec<Box<dyn ManagedChild>>,
-    timeout: Duration,
-) -> ArtiSupervisor {
+fn supervisor_with(children: Vec<Box<dyn ManagedChild>>, timeout: Duration) -> ArtiSupervisor {
     ArtiSupervisor::new(
-        FakeLauncher { children: Arc::new(Mutex::new(children.into())) },
+        FakeLauncher {
+            children: Arc::new(Mutex::new(children.into())),
+        },
         timeout,
     )
 }
 
 fn unique_temp_dir() -> PathBuf {
-    let nonce = SystemTime::now().duration_since(UNIX_EPOCH).expect("clock").as_nanos();
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("clock")
+        .as_nanos();
     let path = std::env::temp_dir().join(format!("torbridge-arti-{}-{nonce}", std::process::id()));
     fs::create_dir_all(&path).expect("create temp directory");
     path
@@ -145,7 +152,10 @@ fn stop_force_kills_after_the_bounded_grace_period() {
 fn stop_is_idempotent_when_already_stopped() {
     let mut supervisor = supervisor_with(Vec::new(), Duration::ZERO);
     assert_eq!(supervisor.stop().expect("stop"), ProcessState::Stopped);
-    assert_eq!(supervisor.stop().expect("repeat stop"), ProcessState::Stopped);
+    assert_eq!(
+        supervisor.stop().expect("repeat stop"),
+        ProcessState::Stopped
+    );
 }
 
 #[test]
@@ -175,13 +185,17 @@ fn verified_executable_requires_bundle_containment_and_matching_hash() {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&executable, fs::Permissions::from_mode(0o755)).expect("set executable bit");
+        fs::set_permissions(&executable, fs::Permissions::from_mode(0o755))
+            .expect("set executable bit");
     }
 
     let expected = format!("{:x}", Sha256::digest(bytes));
     let verified = VerifiedArtiExecutable::verify(&executable, &root, &expected)
         .expect("verify bundled executable");
-    assert_eq!(verified.path(), executable.canonicalize().expect("canonical path"));
+    assert_eq!(
+        verified.path(),
+        executable.canonicalize().expect("canonical path")
+    );
 
     assert!(matches!(
         VerifiedArtiExecutable::verify(&executable, &root, &"0".repeat(64)),
