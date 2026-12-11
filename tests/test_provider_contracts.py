@@ -75,11 +75,24 @@ class _FakeResearchService:
         return {"run_id": run_id, "status": "cancelled"}
 
 
+
+class _FakeArtiClient:
+    def status(self):
+        return {"process": "running", "bootstrap": "ready"}
+
+    def start(self):
+        return {"process": "running", "bootstrap": "bootstrapping"}
+
+    def stop(self):
+        return {"process": "stopped"}
+
+
 class LocalToolExecutorTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.executor = LocalToolExecutor(
             proxy=_FakeProxy(),
             research_service=_FakeResearchService(),
+            arti_client=_FakeArtiClient(),
         )
 
     async def test_dispatches_research_tools_and_proxy_tools(self):
@@ -119,6 +132,17 @@ class LocalToolExecutorTests(unittest.IsolatedAsyncioTestCase):
             )
         )
         self.assertEqual(control["status"], "paused")
+
+
+    async def test_dispatches_managed_arti_lifecycle_tools(self):
+        status = json.loads(await self.executor.execute("arti_status", {}))
+        self.assertEqual(status["status"]["bootstrap"], "ready")
+
+        started = json.loads(await self.executor.execute("arti_start", {}))
+        self.assertEqual(started["status"]["bootstrap"], "bootstrapping")
+
+        stopped = json.loads(await self.executor.execute("arti_stop", {}))
+        self.assertEqual(stopped["status"]["process"], "stopped")
 
     async def test_rejects_unknown_tools_and_unexpected_arguments(self):
         with self.assertRaises(ValueError):
