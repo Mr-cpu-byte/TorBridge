@@ -4,7 +4,9 @@ use crate::status::ProcessState;
 use sha2::{Digest, Sha256};
 use std::fmt;
 use std::fs;
-use std::io::{self, Read};
+use std::io::Read;
+#[cfg(unix)]
+use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::thread::{self, JoinHandle};
@@ -89,18 +91,19 @@ impl ArtiSupervisor {
     }
 
     pub fn start(&mut self) -> Result<ProcessState, SupervisorError> {
-        if let Some(child) = self.child.as_mut() {
-            match child.try_wait()? {
-                None => return Err(SupervisorError::AlreadyRunning),
-                Some(exit) => {
-                    self.last_exit = Some(exit);
-                    self.child = None;
-                    self.state = if exit.code == Some(0) {
-                        ProcessState::Stopped
-                    } else {
-                        ProcessState::Failed
-                    };
-                }
+        if self.child.is_some() {
+            let exit = self.child.as_mut().expect("child checked").try_wait()?;
+            if exit.is_none() {
+                return Err(SupervisorError::AlreadyRunning);
+            }
+            self.last_exit = exit;
+            self.child = None;
+            if let Some(exit) = exit {
+                self.state = if exit.code == Some(0) {
+                    ProcessState::Stopped
+                } else {
+                    ProcessState::Failed
+                };
             }
         }
 
@@ -120,9 +123,11 @@ impl ArtiSupervisor {
     }
 
     pub fn poll(&mut self) -> Result<ProcessState, SupervisorError> {
-        if let Some(child) = self.child.as_mut()
-            && let Some(exit) = child.try_wait()?
-        {
+        let exit = match self.child.as_mut() {
+            Some(child) => child.try_wait()?,
+            None => None,
+        };
+        if let Some(exit) = exit {
             self.last_exit = Some(exit);
             self.child = None;
             self.state = if exit.code == Some(0) {
@@ -148,9 +153,11 @@ impl ArtiSupervisor {
 
         let deadline = Instant::now() + self.shutdown_timeout;
         while Instant::now() < deadline {
-            if let Some(child) = self.child.as_mut()
-                && let Some(exit) = child.try_wait()?
-            {
+            let exit = match self.child.as_mut() {
+                Some(child) => child.try_wait()?,
+                None => None,
+            };
+            if let Some(exit) = exit {
                 self.last_exit = Some(exit);
                 self.child = None;
                 self.state = ProcessState::Stopped;
@@ -159,10 +166,13 @@ impl ArtiSupervisor {
             thread::sleep(Duration::from_millis(10));
         }
 
-        if let Some(child) = self.child.as_mut() {
+        let exit = if let Some(child) = self.child.as_mut() {
             child.kill()?;
-            self.last_exit = Some(child.wait()?);
-        }
+            Some(child.wait()?)
+        } else {
+            None
+        };
+        self.last_exit = exit;
         self.child = None;
         self.state = ProcessState::Stopped;
         Ok(self.state)
@@ -208,8 +218,17 @@ impl VerifiedArtiExecutable {
             }
         }
 
-        let bytes = fs::read(&executable).map_err(|_| SupervisorError::ProcessIo)?;
-        let actual = format!("{:x}", Sha256::digest(&bytes));
+        let mut file = fs::File::open(&executable).map_err(|_| SupervisorError::ProcessIo)?;
+        let mut hasher = Sha256::new();
+        let mut buffer = [0_u8; 8192];
+        loop {
+            let count = file.read(&mut buffer).map_err(|_| SupervisorError::ProcessIo)?;
+            if count == 0 {
+                break;
+            }
+            hasher.update(&buffer[..count]);
+        }
+        let actual = format!("{:x}", hasher.finalize());
         if actual != expected_sha256.to_ascii_lowercase() {
             return Err(SupervisorError::BinaryHashMismatch);
         }
