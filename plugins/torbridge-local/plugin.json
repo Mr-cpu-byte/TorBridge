@@ -1,0 +1,22 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "torbridge-local",
+  "version": "0.1.0",
+  "description": "Connect a compatible local AI client to TorBridge's read-only technical documentation tools through a local SOCKS5 proxy.",
+  "author": { "name": "TorBridge Project" },
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "TorBridge Local",
+        "shortDescription": "Read docs through local Tor",
+        "longDescription": "A local MCP connector for read-only technical documentation retrieval through a SOCKS5 proxy on the same device. The first release is limited to allowlisted documentation hosts and does not support logins, forms, uploads, downloads, redirects, onion services, or remote state changes. A local Tor-compatible SOCKS5 service must already be running.",
+        "developerName": "TorBridge Project",
+        "category": "Developer Tools",
+        "defaultPrompt": [
+          "Check whether my local TorBridge SOCKS5 proxy is reachable.",
+          "Use TorBridge to read an allowlisted technical documentation page."
+        ]
+      }
+    }
+  }
+}
