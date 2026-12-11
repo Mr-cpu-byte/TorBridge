@@ -63,6 +63,7 @@ class ResearchService:
         self._tasks: dict[str, asyncio.Task[None]] = {}
         self._controls: dict[str, _RunControl] = {}
         self._results: OrderedDict[str, dict[str, Any]] = OrderedDict()
+        self._control_poller: asyncio.Task[None] | None = None
 
     def start_fetch(self, url: str, client_id: str | None = None) -> dict[str, Any]:
         """Backward-compatible single-URL entry point."""
@@ -105,7 +106,48 @@ class ResearchService:
             name=f"torbridge-research-{run_id}",
         )
         self._tasks[run_id] = task
+        self._ensure_control_poller()
         return {"run_id": run_id, "status": "running", "source_count": len(validated)}
+
+    def _ensure_control_poller(self) -> None:
+        if self._control_poller is None or self._control_poller.done():
+            self._control_poller = asyncio.create_task(
+                self._poll_control_requests(),
+                name="torbridge-research-control-poller",
+            )
+
+    async def _poll_control_requests(self) -> None:
+        while True:
+            requests = self.store.claim_control_requests()
+            for request in requests:
+                request_id = request["request_id"]
+                try:
+                    action = request["action"]
+                    run_id = request["run_id"]
+                    if action == "pause":
+                        await self.pause_run(run_id)
+                    elif action == "resume":
+                        await self.resume_run(run_id)
+                    elif action == "cancel":
+                        await self.cancel_run(run_id)
+                    self.store.complete_control_request(
+                        request_id,
+                        status="completed",
+                    )
+                except Exception as exc:
+                    self.store.complete_control_request(
+                        request_id,
+                        status="failed",
+                        error_code=type(exc).__name__,
+                    )
+            await asyncio.sleep(0.25)
+
+    async def close(self) -> None:
+        """Stop the background control poller during orderly service shutdown."""
+        if self._control_poller is not None:
+            self._control_poller.cancel()
+            await asyncio.gather(self._control_poller, return_exceptions=True)
+            self._control_poller = None
 
     async def _fetch_source(
         self,
