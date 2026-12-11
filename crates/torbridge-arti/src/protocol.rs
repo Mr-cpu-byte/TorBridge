@@ -84,8 +84,8 @@ pub fn dispatch(request: Request) -> Response {
             }),
         ),
         "status" => {
-            let status = serde_json::to_value(StatusSnapshot::default())
-                .unwrap_or_else(|_| json!({}));
+            let status =
+                serde_json::to_value(StatusSnapshot::default()).unwrap_or_else(|_| json!({}));
             Response::success(request.request_id, status)
         }
         "start" | "stop" | "shutdown" => Response::failure(
