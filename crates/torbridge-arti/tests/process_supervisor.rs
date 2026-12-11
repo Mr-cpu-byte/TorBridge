@@ -23,9 +23,7 @@ struct FakeChild {
 impl ManagedChild for FakeChild {
     fn try_wait(&mut self) -> Result<Option<ProcessExit>, SupervisorError> {
         if self.killed {
-            return Ok(Some(ProcessExit {
-                code: Some(137),
-            }));
+            return Ok(Some(ProcessExit { code: Some(137) }));
         }
         match self.checks_before_exit {
             Some(0) => Ok(Some(ProcessExit {
