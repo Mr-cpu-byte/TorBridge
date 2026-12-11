@@ -1,0 +1,31 @@
+[
+  {
+    "type": "function",
+    "name": "tor_connection_status",
+    "description": "Check whether the local TorBridge SOCKS5 proxy accepts a handshake. This does not prove Tor bootstrap is complete.",
+    "parameters": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    },
+    "strict": true
+  },
+  {
+    "type": "function",
+    "name": "tor_fetch_page",
+    "description": "Read one public technical-documentation page through the local TorBridge SOCKS5 proxy. Allowlisted hosts only; GET only; no redirects, login, forms, uploads, downloads or writes.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string",
+          "description": "HTTP(S) URL on an allowlisted technical-documentation host."
+        }
+      },
+      "required": ["url"],
+      "additionalProperties": false
+    },
+    "strict": true
+  }
+]
