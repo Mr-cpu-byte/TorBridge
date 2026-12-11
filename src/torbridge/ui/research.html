@@ -106,8 +106,8 @@
         const data = parseToolJson(response);
         for (const event of (data.events || [])) addEvent(event);
         const state = data.run && data.run.status ? data.run.status : "running";
-        statusEl.textContent = state.charAt(0).toUpperCase() + state.slice(1);
-        if (["completed", "failed", "cancelled"].includes(state)) {
+        statusEl.textContent = state === "partial" ? "Completed · some sources failed" : state.charAt(0).toUpperCase() + state.slice(1);
+        if (["completed", "partial", "failed", "cancelled"].includes(state)) {
           stopPolling();
           if (state === "completed") await showResult();
           return;
