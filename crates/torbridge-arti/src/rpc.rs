@@ -167,7 +167,5 @@ fn execute_value(connection: &RpcConn, request: Value) -> Result<Value, RpcAdapt
         .execute(&request.to_string())
         .map_err(|_| RpcAdapterError::TransportFailed)?;
     let success = response.map_err(|_| RpcAdapterError::RemoteMethodFailed)?;
-    success
-        .decode::<Value>()
-        .map_err(|_| RpcAdapterError::InvalidResponse)
+    serde_json::from_str::<Value>(success.as_ref()).map_err(|_| RpcAdapterError::InvalidResponse)
 }
