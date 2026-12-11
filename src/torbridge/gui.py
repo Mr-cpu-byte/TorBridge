@@ -43,7 +43,7 @@ class TorBridgeWindow:
 
         self._build_connection_tab(connection_tab)
         self._build_activity_tab(activity_tab)
-        self.refresh_activity()
+        self._refresh_activity_loop()
 
     @staticmethod
     def _database_path() -> Path:
@@ -226,8 +226,9 @@ class TorBridgeWindow:
                 self.show_selected_run_events()
         except Exception as exc:
             self.activity_status.set(f"Aktivitätsdaten nicht verfügbar ({type(exc).__name__})")
-        finally:
-            self.root.after(1500, self.refresh_activity)
+    def _refresh_activity_loop(self) -> None:
+        self.refresh_activity()
+        self.root.after(1500, self._refresh_activity_loop)
 
     def show_selected_run_events(self, _event: object | None = None) -> None:
         selection = self.run_tree.selection()
