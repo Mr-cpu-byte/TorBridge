@@ -16,7 +16,7 @@ from .socks5 import socks5_http_get
 MAX_ACTIVE_RUNS = 4
 MAX_RESULT_CHARS = 20_000
 MAX_CACHED_RESULTS = 20
-_TITLE_RE = re.compile(r"<title[^>]*>(.*?)</title\\s*>", re.IGNORECASE | re.DOTALL)
+_TITLE_RE = re.compile(r"<title[^>]*>(.*?)</title\s*>", re.IGNORECASE | re.DOTALL)
 
 
 class ResearchService:
