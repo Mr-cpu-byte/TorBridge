@@ -141,7 +141,7 @@ def build_sdk_server(*, data_dir: str | Path | None = None, research_service: Re
             "Start a bounded multi-source research run for 1 to 5 distinct allowlisted public documentation "
             "URLs. TorBridge validates every URL before starting, fetches at most two sources concurrently, "
             "and records each source outcome. Returns a run ID immediately. Compatible chat hosts show a live "
-            "activity panel; text-only clients can call research_run_status and research_run_result."
+            "activity panel; text-only clients can call research_run_status, research_run_result and research_run_control_text."
         ),
     )
     async def research_start(urls: list[str], ctx: Context) -> str:
@@ -159,12 +159,18 @@ def build_sdk_server(*, data_dir: str | Path | None = None, research_service: Re
         visibility=["app"],
         name="research_run_control",
         title="Control this research run",
-        description="Cancel only the active TorBridge research run identified by run_id.",
+        description="Pause, resume or cancel the selected active TorBridge research run. Pause stops scheduling new sources; in-flight sources may finish.",
     )
     async def research_run_control(run_id: str, action: str) -> str:
-        if action != "cancel":
-            raise ValueError("Only the cancel action is supported in this initial live-panel release")
-        return json.dumps(await research_service.cancel_run(run_id), ensure_ascii=False)
+        if action == "pause":
+            result = await research_service.pause_run(run_id)
+        elif action == "resume":
+            result = await research_service.resume_run(run_id)
+        elif action == "cancel":
+            result = await research_service.cancel_run(run_id)
+        else:
+            raise ValueError("action must be pause, resume or cancel")
+        return json.dumps(result, ensure_ascii=False)
 
     apps.add_html_resource(
         RESEARCH_APP_URI,
@@ -200,10 +206,25 @@ def build_sdk_server(*, data_dir: str | Path | None = None, research_service: Re
 
     @server.tool(
         name="research_run_result",
-        description="Get bounded text and per-source outcomes for a completed, partial or failed TorBridge research run.",
+        description="Get bounded text and per-source outcomes for a completed, partial, failed or cancelled TorBridge research run.",
     )
     def research_run_result(run_id: str) -> str:
         return json.dumps(research_service.get_run_result(run_id), ensure_ascii=False)
+
+    @server.tool(
+        name="research_run_control_text",
+        description="Pause, resume or cancel a TorBridge research run for text-only MCP clients. Pause stops scheduling new sources; in-flight sources may finish.",
+    )
+    async def research_run_control_text(run_id: str, action: str) -> str:
+        if action == "pause":
+            result = await research_service.pause_run(run_id)
+        elif action == "resume":
+            result = await research_service.resume_run(run_id)
+        elif action == "cancel":
+            result = await research_service.cancel_run(run_id)
+        else:
+            raise ValueError("action must be pause, resume or cancel")
+        return json.dumps(result, ensure_ascii=False)
 
     return server
 
