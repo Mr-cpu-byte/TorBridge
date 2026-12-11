@@ -2,7 +2,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::runtime::RuntimeManager;
-use crate::status::StatusSnapshot;
 
 pub const PROTOCOL_VERSION: u16 = 1;
 

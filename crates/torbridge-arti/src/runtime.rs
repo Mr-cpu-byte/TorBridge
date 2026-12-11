@@ -73,6 +73,12 @@ impl ArtiRuntime {
     }
 
     pub fn start(&mut self) -> Result<StatusSnapshot, String> {
+        if self.supervisor.poll().map_err(|error| error.to_string())? == ProcessState::Stopped
+            && ArtiRpcAdapter::connect_with_data_dir(&self.data_dir).is_ok()
+        {
+            return Ok(self.status());
+        }
+
         match self.supervisor.start() {
             Ok(_) | Err(SupervisorError::AlreadyRunning) => {}
             Err(error) => return Err(error.to_string()),
@@ -88,6 +94,7 @@ impl ArtiRuntime {
                 return Ok(self.status());
             }
             if Instant::now() >= deadline {
+                let _ = self.supervisor.stop();
                 return Err("Arti local RPC endpoint did not become ready before timeout".to_owned());
             }
             thread::sleep(Duration::from_millis(100));
@@ -95,21 +102,19 @@ impl ArtiRuntime {
     }
 
     pub fn status(&mut self) -> StatusSnapshot {
-        let process = self.supervisor.poll().unwrap_or(ProcessState::Failed);
+        let mut process = self.supervisor.poll().unwrap_or(ProcessState::Failed);
         let mut snapshot = StatusSnapshot {
             process,
             ..StatusSnapshot::default()
         };
-        if process != ProcessState::Running {
-            if process == ProcessState::Failed {
-                snapshot.error = Some("Arti process exited unexpectedly".to_owned());
-            }
-            return snapshot;
-        }
-
         let socks_reachable = socks_listener_reachable();
+
         match ArtiRpcAdapter::connect_with_data_dir(&self.data_dir) {
             Ok(adapter) => {
+                if process == ProcessState::Stopped {
+                    process = ProcessState::ExternallyManaged;
+                    snapshot.process = process;
+                }
                 snapshot.rpc = RpcState::Ready;
                 match adapter.status() {
                     Ok(bootstrap) => {
@@ -131,8 +136,12 @@ impl ArtiRuntime {
                 }
             }
             Err(error) => {
-                snapshot.rpc = RpcState::Connecting;
-                snapshot.error = Some(error.to_string());
+                if process == ProcessState::Failed {
+                    snapshot.error = Some("Arti process exited unexpectedly".to_owned());
+                } else if process == ProcessState::Running {
+                    snapshot.rpc = RpcState::Connecting;
+                    snapshot.error = Some(error.to_string());
+                }
             }
         }
 
@@ -147,6 +156,13 @@ impl ArtiRuntime {
     }
 
     pub fn stop(&mut self) -> Result<StatusSnapshot, String> {
+        if self.supervisor.poll().map_err(|error| error.to_string())? == ProcessState::Stopped
+            && ArtiRpcAdapter::connect_with_data_dir(&self.data_dir).is_ok()
+        {
+            return Err(
+                "Arti is managed by another TorBridge instance; refusing to stop it".to_owned(),
+            );
+        }
         let process = self.supervisor.stop().map_err(|error| error.to_string())?;
         Ok(StatusSnapshot {
             process,

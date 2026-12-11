@@ -6,6 +6,7 @@ pub enum ProcessState {
     Stopped,
     Starting,
     Running,
+    ExternallyManaged,
     Stopping,
     Failed,
 }

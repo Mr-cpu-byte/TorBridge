@@ -27,7 +27,7 @@ fn rejects_an_unsupported_protocol_version() {
 }
 
 #[test]
-fn reports_the_sidecar_scaffold_version() {
+fn reports_the_managed_arti_sidecar_version() {
     let mut runtime = RuntimeManager::unconfigured("test runtime is not configured");
     let response = dispatch(request(1, "version"), &mut runtime);
 

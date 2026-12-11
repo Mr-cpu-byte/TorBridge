@@ -119,4 +119,6 @@ class LocalToolExecutor:
         if close is not None:
             await close()
         if self.arti_client is not None:
-            await asyncio.to_thread(self.arti_client.close)
+            close_arti = getattr(self.arti_client, "close", None)
+            if close_arti is not None:
+                await asyncio.to_thread(close_arti)
