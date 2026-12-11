@@ -162,6 +162,29 @@ class ResearchEventStore:
                 (run_id, timestamp, "run_status_changed", status, _redact(error_code, 100)),
             )
 
+    def recover_interrupted_runs(self) -> list[str]:
+        """Mark queued, running and paused runs from a previous process as interrupted."""
+        timestamp = _now()
+        interrupted: list[str] = []
+        with self._connection() as connection:
+            rows = connection.execute(
+                "SELECT run_id FROM research_runs WHERE status IN ('queued', 'running', 'paused')"
+            ).fetchall()
+            for row in rows:
+                run_id = row["run_id"]
+                connection.execute(
+                    "UPDATE research_runs SET status = ?, updated_at = ?, error_code = ? WHERE run_id = ?",
+                    ("failed", timestamp, "process_interrupted", run_id),
+                )
+                connection.execute(
+                    """INSERT INTO research_events(
+                        run_id, timestamp, event_type, status, error_code
+                    ) VALUES (?, ?, ?, ?, ?)""",
+                    (run_id, timestamp, "research_interrupted", "failed", "process_interrupted"),
+                )
+                interrupted.append(run_id)
+        return interrupted
+
     def get_run(self, run_id: str) -> dict[str, Any] | None:
         with self._connection() as connection:
             row = connection.execute("SELECT * FROM research_runs WHERE run_id = ?", (run_id,)).fetchone()
