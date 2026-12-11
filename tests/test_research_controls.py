@@ -1,0 +1,101 @@
+import asyncio
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+from torbridge.events import ResearchEventStore
+from torbridge.research import ResearchService
+
+
+class ResearchControlTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.store = ResearchEventStore(Path(self.temp.name) / "runs.sqlite3")
+
+    async def asyncTearDown(self):
+        self.temp.cleanup()
+
+    async def test_pause_stops_new_sources_and_resume_continues_without_refetch(self):
+        urls = [
+            "https://docs.python.org/",
+            "https://docs.rs/",
+            "https://modelcontextprotocol.io/",
+        ]
+        requested = []
+        first_started = asyncio.Event()
+        first_release = asyncio.Event()
+        first_fetch_returned = asyncio.Event()
+
+        async def fetcher(url):
+            requested.append(url)
+            if url == urls[0]:
+                first_started.set()
+                await first_release.wait()
+                first_fetch_returned.set()
+            return SimpleNamespace(status=200, content_type="text/plain", body=f"result {url}")
+
+        service = ResearchService(self.store, fetcher=fetcher, max_concurrent_sources=1)
+        started = service.start_research(urls)
+        run_id = started["run_id"]
+        await asyncio.wait_for(first_started.wait(), timeout=1)
+
+        await service.pause_run(run_id)
+        await service.pause_run(run_id)
+        first_release.set()
+        await asyncio.wait_for(first_fetch_returned.wait(), timeout=1)
+
+        async def first_source_recorded():
+            while not any(
+                event["event_type"] == "source_fetch_completed" and event["url"] == urls[0]
+                for event in service.get_run_status(run_id)["events"]
+            ):
+                await asyncio.sleep(0)
+
+        await asyncio.wait_for(first_source_recorded(), timeout=1)
+        self.assertEqual(service.get_run_status(run_id)["run"]["status"], "paused")
+        self.assertEqual(requested, [urls[0]])
+
+        await service.resume_run(run_id)
+        await service.resume_run(run_id)
+        await service.wait_for_run(run_id)
+
+        self.assertEqual(requested, urls)
+        result = service.get_run_result(run_id)
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual([source["status"] for source in result["sources"]], ["completed"] * 3)
+
+    async def test_cancel_is_terminal_and_does_not_schedule_pending_sources(self):
+        urls = [
+            "https://docs.python.org/",
+            "https://docs.rs/",
+            "https://modelcontextprotocol.io/",
+        ]
+        requested = []
+        first_started = asyncio.Event()
+
+        async def fetcher(url):
+            requested.append(url)
+            first_started.set()
+            await asyncio.Event().wait()
+
+        service = ResearchService(self.store, fetcher=fetcher, max_concurrent_sources=1)
+        started = service.start_research(urls)
+        run_id = started["run_id"]
+        await asyncio.wait_for(first_started.wait(), timeout=1)
+
+        await service.cancel_run(run_id)
+        await service.cancel_run(run_id)
+
+        self.assertEqual(requested, [urls[0]])
+        self.assertEqual(service.get_run_status(run_id)["run"]["status"], "cancelled")
+        result = service.get_run_result(run_id)
+        self.assertTrue(result["available"])
+        self.assertEqual(
+            [source["status"] for source in result["sources"]],
+            ["cancelled", "not_started", "not_started"],
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
