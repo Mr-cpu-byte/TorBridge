@@ -4,10 +4,14 @@ use arti_rpc_client_core::{RpcConn, RpcConnBuilder};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::fmt;
+use std::path::Path;
+use std::fs;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum RpcAdapterError {
     EnvironmentOverride,
+    MissingDataDirectory,
+    ConnectDirectoryMissing,
     ConnectionFailed,
     SessionUnavailable,
     MissingClientId,
@@ -20,7 +24,9 @@ impl fmt::Display for RpcAdapterError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let message = match self {
             Self::EnvironmentOverride => "Explicit Arti RPC endpoint overrides are not allowed",
-            Self::ConnectionFailed => "Unable to connect to the local Arti RPC endpoint",
+            Self::MissingDataDirectory => "ARTI_LOCAL_DATA must identify the managed Arti data directory",
+            Self::ConnectDirectoryMissing => "The managed Arti RPC connect directory is missing or empty",
+            Self::ConnectionFailed => "Unable to connect to the managed local Arti RPC endpoint",
             Self::SessionUnavailable => "Arti RPC did not provide an authenticated session",
             Self::MissingClientId => "Arti RPC did not return a client object identifier",
             Self::TransportFailed => "Arti RPC transport failed",
@@ -89,13 +95,40 @@ impl ArtiRpcAdapter {
     /// Explicit environment overrides are rejected so an agent cannot redirect
     /// the sidecar to an arbitrary RPC endpoint.
     pub fn connect() -> Result<Self, RpcAdapterError> {
+        let data_dir = std::env::var_os("ARTI_LOCAL_DATA")
+            .ok_or(RpcAdapterError::MissingDataDirectory)?;
+        Self::connect_with_data_dir(data_dir)
+    }
+
+    /// Connect only after the managed Arti instance has created its local
+    /// connect file under data_dir/rpc/connect.d.
+    pub fn connect_with_data_dir(
+        data_dir: impl AsRef<Path>,
+    ) -> Result<Self, RpcAdapterError> {
         if std::env::var_os("ARTI_RPC_CONNECT_PATH_OVERRIDE").is_some()
             || std::env::var_os("ARTI_RPC_CONNECT_PATH").is_some()
         {
             return Err(RpcAdapterError::EnvironmentOverride);
         }
 
-        let connection = RpcConnBuilder::new()
+        let data_dir = data_dir
+            .as_ref()
+            .canonicalize()
+            .map_err(|_| RpcAdapterError::ConnectDirectoryMissing)?;
+        let connect_dir = data_dir.join("rpc").join("connect.d");
+        let has_connect_file = fs::read_dir(&connect_dir)
+            .map_err(|_| RpcAdapterError::ConnectDirectoryMissing)?
+            .filter_map(Result::ok)
+            .any(|entry| {
+                entry.path().extension().and_then(|extension| extension.to_str()) == Some("toml")
+            });
+        if !has_connect_file {
+            return Err(RpcAdapterError::ConnectDirectoryMissing);
+        }
+
+        let mut builder = RpcConnBuilder::new();
+        builder.prepend_path(connect_dir.to_string_lossy().into_owned());
+        let connection = builder
             .connect()
             .map_err(|_| RpcAdapterError::ConnectionFailed)?;
 
