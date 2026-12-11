@@ -9,6 +9,7 @@ from typing import Any
 
 from mcp.server.mcpserver import Context
 
+from .arti_sidecar import ArtiSidecarClient
 from .events import ResearchEventStore
 from .research import ResearchService
 from .safety import extract_readable_text
@@ -23,7 +24,8 @@ class MCPServer:
 
     def __init__(self, proxy_host: str | None = None, proxy_port: int | None = None) -> None:
         self.proxy_host = proxy_host or os.getenv("TORBRIDGE_SOCKS_HOST", "127.0.0.1")
-        self.proxy_port = proxy_port or int(os.getenv("TORBRIDGE_SOCKS_PORT", "9050"))
+        default_port = "9150" if os.getenv("TORBRIDGE_ARTI_SIDECAR") else "9050"
+        self.proxy_port = proxy_port or int(os.getenv("TORBRIDGE_SOCKS_PORT", default_port))
         if self.proxy_host not in {"127.0.0.1", "localhost", "::1"}:
             raise ValueError("TorBridge only connects to a SOCKS5 proxy on this device")
         if not 1 <= self.proxy_port <= 65535:
@@ -116,7 +118,15 @@ def load_research_app_html() -> str:
     return (Path(__file__).parent / "ui" / "research.html").read_text(encoding="utf-8")
 
 
-def build_sdk_server(*, data_dir: str | Path | None = None, research_service: ResearchService | None = None):
+_ACTIVE_ARTI_CLIENT: ArtiSidecarClient | None = None
+
+
+def build_sdk_server(
+    *,
+    data_dir: str | Path | None = None,
+    research_service: ResearchService | None = None,
+    arti_client: ArtiSidecarClient | None = None,
+):
     """Build the official MCP Python SDK server with the MCP Apps research view."""
     from mcp.server.apps import Apps, client_supports_apps
     from mcp.server.mcpserver import MCPServer as SDKMCPServer
@@ -130,6 +140,15 @@ def build_sdk_server(*, data_dir: str | Path | None = None, research_service: Re
         research_service = ResearchService(
             store, proxy_host=proxy.proxy_host, proxy_port=proxy.proxy_port
         )
+
+    global _ACTIVE_ARTI_CLIENT
+    arti_client_error = None
+    if arti_client is None:
+        try:
+            arti_client = ArtiSidecarClient.from_environment()
+        except (OSError, ValueError):
+            arti_client_error = "Configured Arti sidecar is unavailable"
+    _ACTIVE_ARTI_CLIENT = arti_client
 
     apps = Apps()
 
@@ -234,11 +253,63 @@ def build_sdk_server(*, data_dir: str | Path | None = None, research_service: Re
             raise ValueError("action must be pause, resume or cancel")
         return json.dumps(result, ensure_ascii=False)
 
+    @server.tool(
+        name="arti_status",
+        description="Read the managed local Arti process, RPC and bootstrap status. Requires a locally packaged Arti sidecar.",
+    )
+    async def arti_status() -> str:
+        if arti_client is None:
+            return json.dumps({
+                "configured": False,
+                "error": arti_client_error or "Arti sidecar is not configured",
+            })
+        try:
+            result = await asyncio.to_thread(arti_client.status)
+            return json.dumps({"configured": True, "status": result}, ensure_ascii=False)
+        except Exception as exc:
+            return json.dumps({"configured": True, "error": str(exc)}, ensure_ascii=False)
+
+    @server.tool(
+        name="arti_start",
+        description="Start the locally packaged Arti process with its verified RPC-enabled bundle and loopback-only SOCKS listener.",
+    )
+    async def arti_start() -> str:
+        if arti_client is None:
+            return json.dumps({
+                "configured": False,
+                "error": arti_client_error or "Arti sidecar is not configured",
+            })
+        try:
+            result = await asyncio.to_thread(arti_client.start)
+            return json.dumps({"configured": True, "status": result}, ensure_ascii=False)
+        except Exception as exc:
+            return json.dumps({"configured": True, "error": str(exc)}, ensure_ascii=False)
+
+    @server.tool(
+        name="arti_stop",
+        description="Stop the locally managed Arti process. This does not control any external Tor process.",
+    )
+    async def arti_stop() -> str:
+        if arti_client is None:
+            return json.dumps({
+                "configured": False,
+                "error": arti_client_error or "Arti sidecar is not configured",
+            })
+        try:
+            result = await asyncio.to_thread(arti_client.stop)
+            return json.dumps({"configured": True, "status": result}, ensure_ascii=False)
+        except Exception as exc:
+            return json.dumps({"configured": True, "error": str(exc)}, ensure_ascii=False)
+
     return server
 
 
 def serve_stdio() -> None:
-    build_sdk_server().run(transport="stdio")
+    try:
+        build_sdk_server().run(transport="stdio")
+    finally:
+        if _ACTIVE_ARTI_CLIENT is not None:
+            _ACTIVE_ARTI_CLIENT.close()
 
 
 def main() -> None:

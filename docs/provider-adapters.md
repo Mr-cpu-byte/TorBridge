@@ -39,9 +39,12 @@ result = await execute_local_tool(executor, function_name, function_arguments)
 await executor.close()
 ```
 
-The schemas are kept in sync by contract tests. They expose only local connection
+The schemas are kept in sync by contract tests. They expose local connection
 status, allowlisted public technical-documentation GETs, bounded research over
-1–5 validated URLs, run status/results, and pause/resume/cancel controls.
+1–5 validated URLs, run status/results, pause/resume/cancel controls, and
+start/status/stop for the locally packaged Arti process. Arti management requires
+a verified local bundle; it does not expose a remote control port or support
+arbitrary destinations. Use TorBridge only where Tor use is permitted.
 
 Official references:
 

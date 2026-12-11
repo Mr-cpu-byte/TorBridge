@@ -13,6 +13,9 @@ EXPECTED_TOOLS = {
     "research_run_status",
     "research_run_result",
     "research_run_control_text",
+    "arti_start",
+    "arti_status",
+    "arti_stop",
 }
 
 

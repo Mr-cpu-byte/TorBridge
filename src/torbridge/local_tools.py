@@ -1,11 +1,13 @@
 """Persistent local function executor for API providers without MCP support."""
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 from pathlib import Path
 from typing import Any
 
+from .arti_sidecar import ArtiSidecarClient
 from .events import ResearchEventStore
 from .mcp import MCPServer
 from .research import ResearchService
@@ -18,6 +20,9 @@ _TOOL_ARGUMENTS: dict[str, tuple[set[str], set[str]]] = {
     "research_run_status": ({"run_id"}, {"run_id", "after_event_id", "limit"}),
     "research_run_result": ({"run_id"}, {"run_id"}),
     "research_run_control_text": ({"run_id", "action"}, {"run_id", "action"}),
+    "arti_status": (set(), set()),
+    "arti_start": (set(), set()),
+    "arti_stop": (set(), set()),
 }
 
 
@@ -36,6 +41,7 @@ class LocalToolExecutor:
         data_dir: str | Path | None = None,
         proxy: Any | None = None,
         research_service: Any | None = None,
+        arti_client: Any | None = None,
     ) -> None:
         self.proxy = proxy if proxy is not None else MCPServer(proxy_host, proxy_port)
         if research_service is None:
@@ -49,6 +55,9 @@ class LocalToolExecutor:
                 proxy_port=self.proxy.proxy_port,
             )
         self.research_service = research_service
+        self.arti_client = (
+            arti_client if arti_client is not None else ArtiSidecarClient.from_environment()
+        )
 
     async def execute(self, name: str, arguments: dict[str, Any]) -> str:
         if not isinstance(arguments, dict):
@@ -67,6 +76,19 @@ class LocalToolExecutor:
             return await self.proxy.connection_status()
         if name == "tor_fetch_page":
             return await self.proxy.call_tool(name, arguments)
+        if name in {"arti_status", "arti_start", "arti_stop"}:
+            if self.arti_client is None:
+                return json.dumps({
+                    "configured": False,
+                    "error": "Arti sidecar is not configured",
+                })
+            method = {
+                "arti_status": self.arti_client.status,
+                "arti_start": self.arti_client.start,
+                "arti_stop": self.arti_client.stop,
+            }[name]
+            result = await asyncio.to_thread(method)
+            return json.dumps({"configured": True, "status": result}, ensure_ascii=False)
         if name == "research_start":
             result = self.research_service.start_research(arguments["urls"])
         elif name == "research_run_status":
@@ -96,3 +118,5 @@ class LocalToolExecutor:
         close = getattr(self.research_service, "close", None)
         if close is not None:
             await close()
+        if self.arti_client is not None:
+            await asyncio.to_thread(self.arti_client.close)

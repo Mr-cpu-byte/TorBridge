@@ -89,7 +89,8 @@ class TorBridgeWindow:
         self.host = tk.StringVar(value="127.0.0.1")
         ttk.Entry(row, textvariable=self.host, width=18).pack(side="left", padx=(8, 18))
         ttk.Label(row, text="Port").pack(side="left")
-        self.port = tk.StringVar(value="9050")
+        default_port = "9150" if os.getenv("TORBRIDGE_ARTI_SIDECAR") else "9050"
+        self.port = tk.StringVar(value=os.getenv("TORBRIDGE_SOCKS_PORT", default_port))
         ttk.Entry(row, textvariable=self.port, width=8).pack(side="left", padx=8)
 
         self.status = tk.StringVar(value="Noch nicht geprüft")
@@ -106,9 +107,10 @@ class TorBridgeWindow:
             frame,
             text=(
                 "MCP-Befehl: python -m torbridge.mcp\n"
-                "Werkzeuge: tor_connection_status · tor_fetch_page · research_start\n\n"
-                "Derzeit nutzt TorBridge einen vorhandenen lokalen SOCKS5-Dienst. "
-                "Der verwaltete Arti-Start wird separat integriert."
+                "Werkzeuge: arti_start · arti_status · arti_stop · research_start · research_run_status\n\n"
+                "Mit einem lokal eingerichteten Arti-Paket kann TorBridge den Prozess verwalten. "
+                "Ohne Paket nutzt es den konfigurierten lokalen SOCKS5-Dienst. "
+                "TorBridge darf nur in Netzwerken verwendet werden, in denen die Nutzung erlaubt ist."
             ),
             justify="left",
             wraplength=760,
