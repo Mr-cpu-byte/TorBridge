@@ -65,6 +65,50 @@ class ResearchControlTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["status"], "completed")
         self.assertEqual([source["status"] for source in result["sources"]], ["completed"] * 3)
 
+
+    async def test_desktop_control_queue_pauses_and_resumes_active_run(self):
+        urls = ["https://docs.python.org/", "https://docs.rs/"]
+        requested = []
+        first_started = asyncio.Event()
+        first_release = asyncio.Event()
+        first_returned = asyncio.Event()
+
+        async def fetcher(url):
+            requested.append(url)
+            if url == urls[0]:
+                first_started.set()
+                await first_release.wait()
+                first_returned.set()
+            return SimpleNamespace(status=200, content_type="text/plain", body=f"result {url}")
+
+        service = ResearchService(self.store, fetcher=fetcher, max_concurrent_sources=1)
+        run_id = service.start_research(urls)["run_id"]
+        await asyncio.wait_for(first_started.wait(), timeout=1)
+
+        pause_request = self.store.queue_control_request(run_id, "pause")
+        await self._wait_for_control_request(pause_request)
+        self.assertEqual(self.store.get_run(run_id)["status"], "paused")
+
+        first_release.set()
+        await asyncio.wait_for(first_returned.wait(), timeout=1)
+        await asyncio.sleep(0.05)
+        self.assertEqual(requested, [urls[0]])
+
+        resume_request = self.store.queue_control_request(run_id, "resume")
+        await self._wait_for_control_request(resume_request)
+        await service.wait_for_run(run_id)
+        self.assertEqual(requested, urls)
+        self.assertEqual(self.store.get_run(run_id)["status"], "completed")
+
+    async def _wait_for_control_request(self, request_id):
+        for _ in range(100):
+            request = self.store.get_control_request(request_id)
+            if request and request["status"] in {"completed", "failed"}:
+                self.assertEqual(request["status"], "completed", request.get("error_code"))
+                return
+            await asyncio.sleep(0.01)
+        self.fail("control request was not processed by the research service")
+
     async def test_recovery_marks_interrupted_runs_failed(self):
         running = self.store.create_run()
         paused = self.store.create_run()
