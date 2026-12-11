@@ -1,0 +1,11 @@
+{
+  "servers": {
+    "torbridge": {
+      "type": "stdio",
+      "command": "python",
+      "args": ["-m", "torbridge.mcp"],
+      "cwd": "<TORBRIDGE_PROJECT_PATH>",
+      "env": { "PYTHONPATH": "<TORBRIDGE_PROJECT_PATH>/src" }
+    }
+  }
+}
