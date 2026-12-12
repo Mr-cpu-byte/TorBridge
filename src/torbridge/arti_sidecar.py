@@ -7,7 +7,7 @@ import subprocess
 import threading
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, Sequence
 
 
 class ArtiSidecarError(RuntimeError):
@@ -17,10 +17,23 @@ class ArtiSidecarError(RuntimeError):
 class ArtiSidecarClient:
     _OPERATIONS = frozenset({"version", "status", "start", "stop", "shutdown"})
 
-    def __init__(self, executable: str | Path, *, env: dict[str, str] | None = None) -> None:
+    def __init__(
+        self,
+        executable: str | Path,
+        *,
+        env: dict[str, str] | None = None,
+        command: Sequence[str] | None = None,
+    ) -> None:
         self.executable = Path(executable).expanduser().resolve()
         if not self.executable.is_file():
             raise ValueError("Configured Arti sidecar executable is missing")
+        self.command = (
+            [str(part) for part in command]
+            if command is not None
+            else [str(self.executable)]
+        )
+        if not self.command:
+            raise ValueError("Arti sidecar command cannot be empty")
         self.env = os.environ.copy()
         if env:
             self.env.update(env)
@@ -36,7 +49,7 @@ class ArtiSidecarClient:
         if self._process is not None and self._process.poll() is None:
             return
         self._process = subprocess.Popen(
-            [str(self.executable)],
+            self.command,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
