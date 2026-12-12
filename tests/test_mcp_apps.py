@@ -20,10 +20,13 @@ class ResearchAppTests(unittest.TestCase):
         self.assertNotIn("innerHTML", html)
         self.assertNotIn("<script src=", html.lower())
 
-    def test_app_has_user_control_to_cancel_only_the_run(self):
+    def test_app_has_pause_resume_cancel_controls_for_selected_run(self):
         html = load_research_app_html()
         self.assertIn("research_run_control", html)
-        self.assertIn('action: "cancel"', html)
+        self.assertIn('controlRun("pause")', html)
+        self.assertIn('controlRun("resume")', html)
+        self.assertIn('controlRun("cancel")', html)
+        self.assertIn("arguments: { run_id: runId, action }", html)
 
     @unittest.skipUnless(importlib.util.find_spec("mcp"), "MCP Python SDK is installed by CI")
     def test_sdk_server_constructs_with_registered_apps_resource(self):

@@ -1,6 +1,6 @@
 # TorBridge 0.2 — five-step implementation sequence
 
-This plan is executed sequentially. A step is complete only after its targeted tests, full test suite, package build and cross-platform CI pass. Keep work on a feature branch; do not merge to `main` automatically.
+This plan is executed sequentially. A step is complete only after its targeted tests, full test suite, package build and cross-platform CI pass. Keep work on a feature branch; do not merge to main automatically.
 
 ## Global constraints
 
@@ -11,9 +11,10 @@ This plan is executed sequentially. A step is complete only after its targeted t
 - Do not store credentials, cookies, authorization headers or full fetched page bodies in the audit database.
 - MCP Apps is progressive enhancement; text-only clients must keep working.
 - Never display hidden model chain-of-thought. Show observable tool calls, source results, timestamps and status only.
+- Do not use TorBridge to bypass school, workplace or other administrator network rules.
 - Each step must be implemented test-first, with a failing regression test observed before production changes.
 
-## Step 1 — Multi-source research (current)
+## Step 1 — Multi-source research
 
 ### Scope
 - Accept 1–5 distinct agent-supplied URLs per run.
@@ -43,6 +44,7 @@ Note: this first slice fetches URLs supplied by the agent. Query-based search-pr
 - Cancel is terminal and prevents retries.
 - Log every user control action.
 - Expose the controls in MCP tools and the live panel, with text-only fallback.
+- Mark queued/running/paused tasks from a previous process as interrupted on startup; do not silently restart them.
 
 ### Acceptance
 - Tests prove no new source begins after pause is acknowledged.
@@ -50,6 +52,7 @@ Note: this first slice fetches URLs supplied by the agent. Query-based search-pr
 - Cancel cannot stop the Tor process or another run.
 - Repeated pause/resume/cancel requests are idempotent or return a clear state error.
 - State survives app restart to the extent recorded in SQLite; active in-memory tasks recover as interrupted rather than silently restarting.
+- Full Python CI passes on Windows, macOS and Linux.
 
 ## Step 3 — Managed Tor lifecycle
 
@@ -60,6 +63,7 @@ Note: this first slice fetches URLs supplied by the agent. Query-based search-pr
 - Bind SOCKS and control interfaces to loopback only; authenticate the control channel.
 - Distinguish process-running, SOCKS-ready, bootstrapped, stopped and failed.
 - Keep the existing externally managed SOCKS mode as an explicit compatibility option.
+- For Arti, use the official RPC client library and keep the RPC endpoint local.
 
 ### Acceptance
 - Unit tests cover process failure, timeout, restart, shutdown and malformed control responses.
@@ -102,8 +106,8 @@ Note: this first slice fetches URLs supplied by the agent. Query-based search-pr
 
 | Step | Status | Evidence |
 |---|---|---|
-| 1. Multi-source research | In progress | Draft PR #3; CI matrix running |
-| 2. Pause/resume/cancel | Planned | Start only after Step 1 is green |
-| 3. Managed Tor lifecycle | Planned | Start only after Step 2 is green |
-| 4. Native desktop activity timeline | Planned | Start only after Step 3 is green |
-| 5. Provider adapters | Planned | Start only after Step 4 is green |
+| 1. Multi-source research | Implemented; final cross-platform CI pending | PR #4 base; per-source events/results and validation tests |
+| 2. Pause/resume/cancel | Implemented; cross-platform CI pending | research.py, MCP control tools, live panel buttons, tests/test_research_controls.py |
+| 3. Managed Tor lifecycle | In progress | Arti status model, pinned RPC client adapter and Rust sidecar scaffold; process supervisor and real Arti launch still outstanding |
+| 4. Native desktop activity timeline | Planned | Tkinter dashboard currently checks only SOCKS reachability |
+| 5. Provider adapters | Planned | Existing provider templates need contract tests and compatibility verification |

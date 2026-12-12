@@ -10,6 +10,16 @@ from pathlib import Path
 from typing import Any, Iterator
 
 RUN_STATUSES = frozenset({"queued", "running", "paused", "completed", "partial", "failed", "cancelled"})
+CONTROL_ACTIONS = frozenset({"pause", "resume", "cancel"})
+RUN_TRANSITIONS = {
+    "queued": frozenset({"running", "failed", "cancelled"}),
+    "running": frozenset({"paused", "completed", "partial", "failed", "cancelled"}),
+    "paused": frozenset({"running", "completed", "partial", "failed", "cancelled"}),
+    "completed": frozenset(),
+    "partial": frozenset(),
+    "failed": frozenset(),
+    "cancelled": frozenset(),
+}
 MAX_EVENTS_PER_READ = 500
 MAX_PREVIEW_CHARS = 300
 _SECRET_RE = re.compile(
@@ -88,6 +98,20 @@ class ResearchEventStore:
                 )"""
             )
             connection.execute(
+                """CREATE TABLE IF NOT EXISTS research_control_requests (
+                    request_id TEXT PRIMARY KEY,
+                    run_id TEXT NOT NULL REFERENCES research_runs(run_id) ON DELETE CASCADE,
+                    action TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    error_code TEXT
+                )"""
+            )
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS idx_control_requests_status_created ON research_control_requests(status, created_at)"
+            )
+            connection.execute(
                 "CREATE INDEX IF NOT EXISTS idx_research_events_run_event ON research_events(run_id, event_id)"
             )
 
@@ -151,16 +175,143 @@ class ResearchEventStore:
             raise ValueError("Invalid research run status")
         timestamp = _now()
         with self._connection() as connection:
-            cursor = connection.execute(
+            row = connection.execute(
+                "SELECT status FROM research_runs WHERE run_id = ?", (run_id,)
+            ).fetchone()
+            if row is None:
+                raise ValueError("Unknown research run")
+            current = row["status"]
+            if current == status:
+                return
+            if status not in RUN_TRANSITIONS.get(current, frozenset()):
+                raise ValueError(f"Invalid research run transition: {current} -> {status}")
+            connection.execute(
                 "UPDATE research_runs SET status = ?, updated_at = ?, error_code = ? WHERE run_id = ?",
                 (status, timestamp, _redact(error_code, 100), run_id),
             )
-            if cursor.rowcount == 0:
-                raise ValueError("Unknown research run")
             connection.execute(
                 "INSERT INTO research_events(run_id, timestamp, event_type, status, error_code) VALUES (?, ?, ?, ?, ?)",
                 (run_id, timestamp, "run_status_changed", status, _redact(error_code, 100)),
             )
+
+    def recover_interrupted_runs(self) -> list[str]:
+        """Mark queued, running and paused runs from a previous process as interrupted."""
+        timestamp = _now()
+        interrupted: list[str] = []
+        with self._connection() as connection:
+            rows = connection.execute(
+                "SELECT run_id FROM research_runs WHERE status IN ('queued', 'running', 'paused')"
+            ).fetchall()
+            for row in rows:
+                run_id = row["run_id"]
+                connection.execute(
+                    "UPDATE research_runs SET status = ?, updated_at = ?, error_code = ? WHERE run_id = ?",
+                    ("failed", timestamp, "process_interrupted", run_id),
+                )
+                connection.execute(
+                    """INSERT INTO research_events(
+                        run_id, timestamp, event_type, status, error_code
+                    ) VALUES (?, ?, ?, ?, ?)""",
+                    (run_id, timestamp, "research_interrupted", "failed", "process_interrupted"),
+                )
+                interrupted.append(run_id)
+        return interrupted
+
+    def list_recent_runs(self, limit: int = 50) -> list[dict[str, Any]]:
+        if not isinstance(limit, int) or not 1 <= limit <= 100:
+            raise ValueError("limit must be between 1 and 100")
+        with self._connection() as connection:
+            rows = connection.execute(
+                "SELECT * FROM research_runs ORDER BY updated_at DESC, created_at DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+            return [dict(row) for row in rows]
+
+    def queue_control_request(self, run_id: str, action: str) -> str:
+        allowed_statuses = {
+            "pause": {"running"},
+            "resume": {"paused"},
+            "cancel": {"queued", "running", "paused"},
+        }
+        if action not in CONTROL_ACTIONS:
+            raise ValueError("Unsupported research control action")
+        timestamp = _now()
+        request_id = uuid.uuid4().hex
+        with self._connection() as connection:
+            row = connection.execute(
+                "SELECT status FROM research_runs WHERE run_id = ?", (run_id,)
+            ).fetchone()
+            if row is None:
+                raise ValueError("Unknown research run")
+            if row["status"] not in allowed_statuses[action]:
+                raise ValueError("Control action is not valid for the current run status")
+            connection.execute(
+                """INSERT INTO research_control_requests(
+                    request_id, run_id, action, status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?)""",
+                (request_id, run_id, action, "pending", timestamp, timestamp),
+            )
+        return request_id
+
+    def claim_control_requests(self, limit: int = 20) -> list[dict[str, Any]]:
+        if not isinstance(limit, int) or not 1 <= limit <= 50:
+            raise ValueError("limit must be between 1 and 50")
+        claimed: list[dict[str, Any]] = []
+        timestamp = _now()
+        with self._connection() as connection:
+            rows = connection.execute(
+                """SELECT * FROM research_control_requests
+                   WHERE status = 'pending' ORDER BY created_at ASC LIMIT ?""",
+                (limit,),
+            ).fetchall()
+            for row in rows:
+                cursor = connection.execute(
+                    """UPDATE research_control_requests
+                       SET status = 'processing', updated_at = ?
+                       WHERE request_id = ? AND status = 'pending'""",
+                    (timestamp, row["request_id"]),
+                )
+                if cursor.rowcount:
+                    item = dict(row)
+                    item["status"] = "processing"
+                    item["updated_at"] = timestamp
+                    claimed.append(item)
+        return claimed
+
+    def complete_control_request(
+        self,
+        request_id: str,
+        *,
+        status: str,
+        error_code: str | None = None,
+    ) -> None:
+        if status not in {"completed", "failed"}:
+            raise ValueError("Control request status must be completed or failed")
+        timestamp = _now()
+        with self._connection() as connection:
+            cursor = connection.execute(
+                """UPDATE research_control_requests
+                   SET status = ?, updated_at = ?, error_code = ?
+                   WHERE request_id = ? AND status = 'processing'""",
+                (status, timestamp, _redact(error_code, 100), request_id),
+            )
+            if cursor.rowcount == 0:
+                raise ValueError("Unknown or unclaimed control request")
+
+    def has_pending_control_requests(self) -> bool:
+        with self._connection() as connection:
+            row = connection.execute(
+                "SELECT 1 FROM research_control_requests WHERE status = 'pending' LIMIT 1"
+            ).fetchone()
+            return row is not None
+
+    def get_control_request(self, request_id: str) -> dict[str, Any] | None:
+        with self._connection() as connection:
+            row = connection.execute(
+                "SELECT * FROM research_control_requests WHERE request_id = ?",
+                (request_id,),
+            ).fetchone()
+            return dict(row) if row is not None else None
 
     def get_run(self, run_id: str) -> dict[str, Any] | None:
         with self._connection() as connection:

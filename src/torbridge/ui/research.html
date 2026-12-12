@@ -28,7 +28,12 @@
   <p id="empty">When the agent starts a TorBridge research run, its observable actions and source results will appear here.</p>
   <ol id="timeline" aria-live="polite"></ol>
   <section id="result-section" hidden><h2>Fetched text</h2><pre id="result-text"></pre></section>
-  <footer><button id="cancel" type="button" disabled>Cancel this run</button><small>Shows tool actions and results, not private model reasoning.</small></footer>
+  <footer>
+    <button id="pause" type="button" disabled>Pause</button>
+    <button id="resume" type="button" disabled>Resume</button>
+    <button id="cancel" type="button" disabled>Cancel this run</button>
+    <small>Shows tool actions and results, not private model reasoning.</small>
+  </footer>
   <script>
   (() => {
     "use strict";
@@ -36,7 +41,9 @@
     const pending = new Map();
     let nextId = 1, initialized = false, runId = null, lastEventId = 0, pollCount = 0, stopped = false, pollTimer = null;
     const statusEl = document.getElementById("status"), emptyEl = document.getElementById("empty");
-    const timelineEl = document.getElementById("timeline"), cancelButton = document.getElementById("cancel");
+    const timelineEl = document.getElementById("timeline");
+    const pauseButton = document.getElementById("pause"), resumeButton = document.getElementById("resume");
+    const cancelButton = document.getElementById("cancel");
     const resultSection = document.getElementById("result-section"), resultText = document.getElementById("result-text");
 
     function request(method, params = {}) {
@@ -68,7 +75,7 @@
       stopped = true;
       if (pollTimer !== null) window.clearTimeout(pollTimer);
       pollTimer = null;
-      cancelButton.disabled = true;
+      pauseButton.disabled = true; resumeButton.disabled = true; cancelButton.disabled = true;
     }
     function addEvent(event) {
       if (typeof event.event_id === "number") lastEventId = Math.max(lastEventId, event.event_id);
@@ -107,9 +114,13 @@
         for (const event of (data.events || [])) addEvent(event);
         const state = data.run && data.run.status ? data.run.status : "running";
         statusEl.textContent = state === "partial" ? "Completed · some sources failed" : state.charAt(0).toUpperCase() + state.slice(1);
-        if (["completed", "partial", "failed", "cancelled"].includes(state)) {
+        const terminal = ["completed", "partial", "failed", "cancelled"].includes(state);
+        pauseButton.disabled = state !== "running";
+        resumeButton.disabled = state !== "paused";
+        cancelButton.disabled = terminal;
+        if (terminal) {
           stopPolling();
-          if (state === "completed") await showResult();
+          if (["completed", "partial", "cancelled"].includes(state)) await showResult();
           return;
         }
       } catch (error) { statusEl.textContent = "Update error · " + String(error.message || error); }
@@ -117,18 +128,32 @@
     }
     async function startRun(data) {
       if (!data || typeof data.run_id !== "string") return;
-      runId = data.run_id; lastEventId = 0; pollCount = 0; stopped = false; cancelButton.disabled = false;
+      runId = data.run_id; lastEventId = 0; pollCount = 0; stopped = false;
+      pauseButton.disabled = false; resumeButton.disabled = true; cancelButton.disabled = false;
       statusEl.textContent = "Research started"; await poll();
     }
-    async function cancelRun() {
+    async function controlRun(action) {
       if (!runId || stopped) return;
-      cancelButton.disabled = true; statusEl.textContent = "Cancelling…";
+      pauseButton.disabled = true; resumeButton.disabled = true; cancelButton.disabled = true;
+      statusEl.textContent = action === "pause" ? "Pausing…" : action === "resume" ? "Resuming…" : "Cancelling…";
       try {
-        const response = await app.callServerTool({ name: "research_run_control", arguments: { run_id: runId, action: "cancel" } });
-        if (response.isError) throw new Error(textFromResult(response));
-        statusEl.textContent = "Cancelled";
-      } catch (error) { statusEl.textContent = "Could not cancel · " + String(error.message || error); }
-      stopPolling();
+        const response = await app.callServerTool({
+          name: "research_run_control",
+          arguments: { run_id: runId, action }
+        });
+        if (response.isError) throw new Error(textFromResult(response) || "Control action failed.");
+        const data = parseToolJson(response);
+        const state = data.run && data.run.status ? data.run.status : "running";
+        statusEl.textContent = state.charAt(0).toUpperCase() + state.slice(1);
+        const terminal = ["completed", "partial", "failed", "cancelled"].includes(state);
+        pauseButton.disabled = state !== "running";
+        resumeButton.disabled = state !== "paused";
+        cancelButton.disabled = terminal;
+        if (terminal) stopPolling();
+      } catch (error) {
+        statusEl.textContent = "Control failed · " + String(error.message || error);
+        pauseButton.disabled = false; resumeButton.disabled = true; cancelButton.disabled = false;
+      }
     }
     window.addEventListener("message", event => {
       if (event.source !== parent) return;
@@ -147,7 +172,9 @@
         stopPolling(); parent.postMessage({ jsonrpc: "2.0", id: message.id, result: {} }, "*");
       }
     });
-    cancelButton.addEventListener("click", cancelRun);
+    pauseButton.addEventListener("click", () => controlRun("pause"));
+    resumeButton.addEventListener("click", () => controlRun("resume"));
+    cancelButton.addEventListener("click", () => controlRun("cancel"));
     window.addEventListener("pagehide", stopPolling);
     request("ui/initialize", {
       appInfo: { name: "TorBridge Live Research", version: "0.2.0" },
