@@ -2,7 +2,7 @@
 use std::env;
 use std::fs;
 use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpStream};
 use std::path::PathBuf;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -278,6 +278,7 @@ fn socks5_no_auth_handshake(address: SocketAddr) -> bool {
 #[cfg(test)]
 mod socks_health_tests {
     use super::*;
+    use std::net::TcpListener;
     use std::thread;
 
     #[test]
