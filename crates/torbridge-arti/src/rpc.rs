@@ -75,6 +75,26 @@ impl RpcBootstrapStatus {
     }
 }
 
+/// Decode the `result` field from a complete Arti success response.
+pub fn decode_success_result(response: &str) -> Result<Value, String> {
+    let envelope: Value =
+        serde_json::from_str(response).map_err(|_| "invalid Arti success response".to_owned())?;
+    envelope
+        .get("result")
+        .cloned()
+        .ok_or_else(|| "Arti success response is missing its result field".to_owned())
+}
+
+/// Decode the `update` field from a complete Arti incremental update.
+pub fn decode_update_payload(response: &str) -> Result<Value, String> {
+    let envelope: Value =
+        serde_json::from_str(response).map_err(|_| "invalid Arti update response".to_owned())?;
+    envelope
+        .get("update")
+        .cloned()
+        .ok_or_else(|| "Arti update response is missing its update field".to_owned())
+}
+
 /// Construct a request addressed to a specific Arti RPC object.
 pub fn build_rpc_request(object_id: &str, method: &str, updates: bool) -> Value {
     let mut request = json!({
@@ -185,8 +205,7 @@ impl ArtiRpcAdapter {
                 // UpdateResponse in the pinned crates.io release exposes its
                 // JSON representation through AsRef<str>; decode the envelope
                 // here rather than relying on an unavailable public helper.
-                if let Ok(envelope) = serde_json::from_str::<Value>(update.as_ref())
-                    && let Some(value) = envelope.get("update").cloned()
+                if let Ok(value) = decode_update_payload(update.as_ref())
                     && let Ok(status) = RpcBootstrapStatus::from_value(value)
                 {
                     on_update(status);
@@ -206,5 +225,5 @@ fn execute_value(connection: &RpcConn, request: Value) -> Result<Value, RpcAdapt
         .execute(&request.to_string())
         .map_err(|_| RpcAdapterError::TransportFailed)?;
     let success = response.map_err(|_| RpcAdapterError::RemoteMethodFailed)?;
-    serde_json::from_str::<Value>(success.as_ref()).map_err(|_| RpcAdapterError::InvalidResponse)
+    decode_success_result(success.as_ref()).map_err(|_| RpcAdapterError::InvalidResponse)
 }

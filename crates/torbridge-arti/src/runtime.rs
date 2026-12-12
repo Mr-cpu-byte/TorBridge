@@ -12,7 +12,7 @@ use crate::process::{
     ArtiLaunchConfig, ArtiSupervisor, SupervisorError, SystemArtiLauncher,
     VerifiedArtiExecutable, write_managed_config,
 };
-use crate::rpc::ArtiRpcAdapter;
+use crate::rpc::{ArtiRpcAdapter, RpcAdapterError, RpcBootstrapStatus};
 use crate::status::{
     BootstrapState, ProcessState, RpcState, SocksState, StatusSnapshot,
 };
@@ -27,6 +27,7 @@ struct ArtiBundleManifest {
 pub struct ArtiRuntime {
     supervisor: ArtiSupervisor,
     data_dir: PathBuf,
+    rpc_connection: Option<ArtiRpcAdapter>,
 }
 
 impl ArtiRuntime {
@@ -71,13 +72,36 @@ impl ArtiRuntime {
                 Duration::from_secs(8),
             ),
             data_dir,
+            rpc_connection: None,
         })
+    }
+
+    fn ensure_rpc_connection(&mut self) -> Result<(), RpcAdapterError> {
+        if self.rpc_connection.is_none() {
+            self.rpc_connection = Some(ArtiRpcAdapter::connect_with_data_dir(&self.data_dir)?);
+        }
+        Ok(())
+    }
+
+    fn bootstrap_status(&mut self) -> Result<RpcBootstrapStatus, RpcAdapterError> {
+        self.ensure_rpc_connection()?;
+        let result = self
+            .rpc_connection
+            .as_ref()
+            .expect("RPC connection was just initialized")
+            .status();
+        if result.is_err() {
+            // A broken connection is discarded; the next status poll performs
+            // a fresh connection handshake instead of reusing stale state.
+            self.rpc_connection = None;
+        }
+        result
     }
 
     pub fn start(&mut self) -> Result<StatusSnapshot, String> {
         let process = self.supervisor.poll().map_err(|error| error.to_string())?;
         if matches!(process, ProcessState::Stopped | ProcessState::Failed)
-            && ArtiRpcAdapter::connect_with_data_dir(&self.data_dir).is_ok()
+            && self.ensure_rpc_connection().is_ok()
         {
             return Ok(self.status());
         }
@@ -93,7 +117,7 @@ impl ArtiRuntime {
             if process != ProcessState::Running {
                 return Err("Arti exited before its local RPC endpoint became ready".to_owned());
             }
-            if ArtiRpcAdapter::connect_with_data_dir(&self.data_dir).is_ok() {
+            if self.ensure_rpc_connection().is_ok() {
                 return Ok(self.status());
             }
             if Instant::now() >= deadline {
@@ -112,35 +136,28 @@ impl ArtiRuntime {
         };
         let socks_reachable = socks_listener_reachable();
 
-        match ArtiRpcAdapter::connect_with_data_dir(&self.data_dir) {
-            Ok(adapter) => {
+        match self.bootstrap_status() {
+            Ok(bootstrap) => {
                 if matches!(process, ProcessState::Stopped | ProcessState::Failed) {
                     process = ProcessState::ExternallyManaged;
                     snapshot.process = process;
                 }
                 snapshot.rpc = RpcState::Ready;
-                match adapter.status() {
-                    Ok(bootstrap) => {
-                        snapshot.bootstrap = if bootstrap.ready {
-                            BootstrapState::Ready
-                        } else if bootstrap.blocked.is_some() {
-                            BootstrapState::Blocked
-                        } else {
-                            BootstrapState::Bootstrapping
-                        };
-                        snapshot.bootstrap_percent =
-                            Some((bootstrap.fraction * 100.0).round() as u8);
-                        snapshot.blocked_reason = bootstrap.blocked;
-                    }
-                    Err(error) => {
-                        snapshot.bootstrap = BootstrapState::Unknown;
-                        snapshot.error = Some(error.to_string());
-                    }
-                }
+                snapshot.bootstrap = if bootstrap.ready {
+                    BootstrapState::Ready
+                } else if bootstrap.blocked.is_some() {
+                    BootstrapState::Blocked
+                } else {
+                    BootstrapState::Bootstrapping
+                };
+                snapshot.bootstrap_percent =
+                    Some((bootstrap.fraction * 100.0).round() as u8);
+                snapshot.blocked_reason = bootstrap.blocked;
             }
             Err(error) => {
                 if process == ProcessState::Failed {
                     snapshot.error = Some("Arti process exited unexpectedly".to_owned());
+                    snapshot.rpc = RpcState::Failed;
                 } else if process == ProcessState::Running {
                     snapshot.rpc = RpcState::Connecting;
                     snapshot.error = Some(error.to_string());
@@ -161,12 +178,13 @@ impl ArtiRuntime {
     pub fn stop(&mut self) -> Result<StatusSnapshot, String> {
         let process = self.supervisor.poll().map_err(|error| error.to_string())?;
         if matches!(process, ProcessState::Stopped | ProcessState::Failed)
-            && ArtiRpcAdapter::connect_with_data_dir(&self.data_dir).is_ok()
+            && self.ensure_rpc_connection().is_ok()
         {
             return Err(
                 "Arti is managed by another TorBridge instance; refusing to stop it".to_owned(),
             );
         }
+        self.rpc_connection = None;
         let process = self.supervisor.stop().map_err(|error| error.to_string())?;
         Ok(StatusSnapshot {
             process,
