@@ -1,7 +1,8 @@
 //! Environment-configured Arti lifecycle and authoritative readiness status.
 use std::env;
 use std::fs;
-use std::net::{SocketAddr, TcpStream};
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -252,7 +253,63 @@ impl RuntimeManager {
 
 fn socks_listener_reachable() -> bool {
     let address: SocketAddr = "127.0.0.1:9150".parse().expect("static loopback address");
-    TcpStream::connect_timeout(&address, Duration::from_millis(250)).is_ok()
+    socks5_no_auth_handshake(address)
+}
+
+fn socks5_no_auth_handshake(address: SocketAddr) -> bool {
+    let timeout = Duration::from_millis(250);
+    let Ok(mut stream) = TcpStream::connect_timeout(&address, timeout) else {
+        return false;
+    };
+    if stream.set_read_timeout(Some(timeout)).is_err()
+        || stream.set_write_timeout(Some(timeout)).is_err()
+    {
+        return false;
+    }
+
+    // SOCKS5 greeting: version 5, one authentication method, no authentication.
+    if stream.write_all(&[0x05, 0x01, 0x00]).is_err() {
+        return false;
+    }
+    let mut response = [0_u8; 2];
+    stream.read_exact(&mut response).is_ok() && response == [0x05, 0x00]
+}
+
+#[cfg(test)]
+mod socks_health_tests {
+    use super::*;
+    use std::thread;
+
+    #[test]
+    fn socks_health_requires_a_valid_socks5_no_auth_handshake() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind local SOCKS test listener");
+        let address = listener.local_addr().expect("test listener address");
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept health probe");
+            let mut greeting = [0_u8; 3];
+            stream.read_exact(&mut greeting).expect("read SOCKS greeting");
+            assert_eq!(greeting, [0x05, 0x01, 0x00]);
+            stream.write_all(&[0x05, 0x00]).expect("send SOCKS method selection");
+        });
+
+        assert!(socks5_no_auth_handshake(address));
+        server.join().expect("SOCKS test server");
+    }
+
+    #[test]
+    fn socks_health_rejects_a_tcp_listener_that_does_not_speak_socks5() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind local TCP test listener");
+        let address = listener.local_addr().expect("test listener address");
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept health probe");
+            let mut greeting = [0_u8; 3];
+            stream.read_exact(&mut greeting).expect("read probe greeting");
+            stream.write_all(&[0x05, 0x02]).expect("reject no-auth method");
+        });
+
+        assert!(!socks5_no_auth_handshake(address));
+        server.join().expect("TCP test server");
+    }
 }
 
 fn default_data_dir() -> PathBuf {
