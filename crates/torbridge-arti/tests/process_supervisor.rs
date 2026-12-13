@@ -185,7 +185,11 @@ fn managed_config_enables_local_rpc_and_loopback_socks_only() {
     {
         use std::os::unix::fs::PermissionsExt;
         assert_eq!(
-            fs::metadata(&data_dir).expect("data directory metadata").permissions().mode() & 0o777,
+            fs::metadata(&data_dir)
+                .expect("data directory metadata")
+                .permissions()
+                .mode()
+                & 0o777,
             0o700
         );
     }
