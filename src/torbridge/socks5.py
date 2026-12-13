@@ -1,6 +1,8 @@
 """Read-only HTTP client that resolves destinations through a SOCKS5 proxy."""
 from __future__ import annotations
 import asyncio
+import ipaddress
+import math
 import ssl
 from dataclasses import dataclass
 from urllib.parse import quote
@@ -15,6 +17,21 @@ class FetchResponse:
 async def socks5_http_get(url: str, *, proxy_host: str = "127.0.0.1",
                           proxy_port: int = 9050, timeout: float = 15.0,
                           max_bytes: int = 512_000) -> FetchResponse:
+    if not isinstance(proxy_host, str):
+        raise ValueError("SOCKS5 proxy host must be a loopback IP address")
+    if proxy_host == "localhost":
+        proxy_host = "127.0.0.1"
+    try:
+        if not ipaddress.ip_address(proxy_host).is_loopback:
+            raise ValueError("TorBridge only connects to a loopback SOCKS5 proxy")
+    except ValueError as exc:
+        raise ValueError("SOCKS5 proxy host must be 127.0.0.1 or ::1") from exc
+    if not isinstance(proxy_port, int) or isinstance(proxy_port, bool) or not 1 <= proxy_port <= 65535:
+        raise ValueError("SOCKS5 port must be between 1 and 65535")
+    if not isinstance(max_bytes, int) or isinstance(max_bytes, bool) or max_bytes < 1:
+        raise ValueError("max_bytes must be a positive integer")
+    if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or not math.isfinite(timeout) or timeout <= 0:
+        raise ValueError("timeout must be a positive finite number")
     parsed = validate_target_url(url)
     host = parsed.hostname
     assert host is not None
