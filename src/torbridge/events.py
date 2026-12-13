@@ -55,7 +55,15 @@ def _redact_url(value: str | None, limit: int) -> str | None:
             (key, "[REDACTED]" if _SECRET_NAME_RE.search(key) else item)
             for key, item in parse_qsl(parts.query, keep_blank_values=True)
         ]
-        sanitized = urlunsplit(parts._replace(query=urlencode(query, doseq=True)))
+        fragment = parts.fragment
+        if "=" in fragment or "&" in fragment:
+            fragment = urlencode([
+                (key, "[REDACTED]" if _SECRET_NAME_RE.search(key) else item)
+                for key, item in parse_qsl(fragment, keep_blank_values=True)
+            ], doseq=True)
+        sanitized = urlunsplit(
+            parts._replace(query=urlencode(query, doseq=True), fragment=fragment)
+        )
     except ValueError:
         return _redact(value, limit)
     return _redact(sanitized, limit)
