@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator, Sequence
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, unquote, urlencode, urlsplit, urlunsplit
 
 RUN_STATUSES = frozenset({"queued", "running", "paused", "completed", "partial", "failed", "cancelled"})
 CONTROL_ACTIONS = frozenset({"pause", "resume", "cancel"})
@@ -56,10 +56,12 @@ def _redact_url(value: str | None, limit: int) -> str | None:
             for key, item in parse_qsl(parts.query, keep_blank_values=True)
         ]
         fragment = parts.fragment
-        if "=" in fragment or "&" in fragment:
+        decoded_fragment = unquote(fragment)
+        fragment_pairs = parse_qsl(decoded_fragment, keep_blank_values=True)
+        if any(_SECRET_NAME_RE.search(key) for key, _ in fragment_pairs):
             fragment = urlencode([
                 (key, "[REDACTED]" if _SECRET_NAME_RE.search(key) else item)
-                for key, item in parse_qsl(fragment, keep_blank_values=True)
+                for key, item in fragment_pairs
             ], doseq=True)
         sanitized = urlunsplit(
             parts._replace(query=urlencode(query, doseq=True), fragment=fragment)
