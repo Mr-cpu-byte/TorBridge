@@ -42,9 +42,10 @@ await executor.close()
 The schemas are kept in sync by contract tests. They expose local connection
 status, allowlisted public technical-documentation GETs, bounded research over
 1–5 validated URLs, run status/results, pause/resume/cancel controls, and
-start/status/stop for the locally packaged Arti process. Arti management requires
-a verified local bundle; it does not expose a remote control port or support
-arbitrary destinations. Use TorBridge only where Tor use is permitted.
+read-only status for the locally packaged Arti process. Starting and stopping Arti
+remain operator-only local actions and are deliberately not exposed as model tools.
+Arti status requires a verified local bundle; it does not expose a remote control
+port or support arbitrary destinations. Use TorBridge only where Tor use is permitted.
 
 Official references:
 
