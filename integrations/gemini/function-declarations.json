@@ -116,44 +116,8 @@
     }
   },
   {
-    "name": "arti_start",
-    "description": "Start the locally packaged Arti process with verified RPC-enabled bundle and loopback-only SOCKS listener.",
-    "properties": {},
-    "required": []
-  },
-  {
     "name": "arti_status",
     "description": "Read the managed local Arti process, RPC and bootstrap status.",
-    "properties": {},
-    "required": []
-  },
-  {
-    "name": "arti_stop",
-    "description": "Stop the locally managed Arti process; does not control external Tor processes.",
-    "properties": {},
-    "required": []
-  },
-  {
-    "name": "arti_start",
-    "description": "Start the locally packaged Arti process with its verified RPC-enabled bundle and loopback-only SOCKS listener.",
-    "parameters": {
-      "type": "OBJECT",
-      "properties": {},
-      "required": []
-    }
-  },
-  {
-    "name": "arti_status",
-    "description": "Read the managed local Arti process, RPC and bootstrap status.",
-    "parameters": {
-      "type": "OBJECT",
-      "properties": {},
-      "required": []
-    }
-  },
-  {
-    "name": "arti_stop",
-    "description": "Stop the locally managed Arti process; does not control external Tor processes.",
     "parameters": {
       "type": "OBJECT",
       "properties": {},
