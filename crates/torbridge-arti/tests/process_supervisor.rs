@@ -173,14 +173,22 @@ fn stop_is_idempotent_when_already_stopped() {
 #[test]
 fn managed_config_enables_local_rpc_and_loopback_socks_only() {
     let data_dir = unique_temp_dir();
-    let config_file = write_managed_config(&data_dir).expect("write managed config");
+    let config_file = write_managed_config(&data_dir, 9151).expect("write managed config");
     let config = fs::read_to_string(config_file).expect("read config");
 
     assert!(config.contains("[rpc]"));
     assert!(config.contains("enable = true"));
     assert!(config.contains("[proxy]"));
-    assert!(config.contains("socks_listen = [\"127.0.0.1:9150\"]"));
+    assert!(config.contains("socks_listen = [\"127.0.0.1:9151\"]"));
     assert!(!config.contains("0.0.0.0"));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            fs::metadata(&data_dir).expect("data directory metadata").permissions().mode() & 0o777,
+            0o700
+        );
+    }
 
     fs::remove_dir_all(data_dir).expect("remove temp directory");
 }
