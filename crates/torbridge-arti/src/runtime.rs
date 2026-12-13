@@ -306,7 +306,7 @@ mod socks_health_tests {
             stream.write_all(&[0x05, 0x00]).expect("send SOCKS method selection");
         });
 
-        assert!(socks5_no_auth_handshake(address));
+        assert!(socks_listener_reachable(address.port()));
         server.join().expect("SOCKS test server");
     }
 
@@ -321,7 +321,7 @@ mod socks_health_tests {
             stream.write_all(&[0x05, 0x02]).expect("reject no-auth method");
         });
 
-        assert!(!socks5_no_auth_handshake(address));
+        assert!(!socks_listener_reachable(address.port()));
         server.join().expect("TCP test server");
     }
 }
