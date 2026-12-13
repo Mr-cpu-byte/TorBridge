@@ -50,12 +50,13 @@ class ResearchEventStoreTests(unittest.TestCase):
         run_id = self.store.create_run()
         self.store.append_event(
             run_id, "query_submitted", query="token=supersecret&topic=docs",
-            url="https://docs.python.org/?api%5Fkey=abc123&section=asyncio",
+            url="https://docs.python.org/?api%5Fkey=abc123&section=asyncio#access%5Ftoken%3Dfragmentsecret",
             preview="x" * 500,
         )
         event = self.store.get_events(run_id)[-1]
         self.assertNotIn("supersecret", event["query"])
         self.assertNotIn("abc123", event["url"])
+        self.assertNotIn("fragmentsecret", event["url"])
         self.assertIn("[REDACTED]", event["query"])
         self.assertLessEqual(len(event["preview"]), 300)
 
