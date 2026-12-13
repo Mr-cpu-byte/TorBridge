@@ -28,6 +28,7 @@ struct ArtiBundleManifest {
 pub struct ArtiRuntime {
     supervisor: ArtiSupervisor,
     data_dir: PathBuf,
+    socks_port: u16,
     rpc_connection: Option<ArtiRpcAdapter>,
 }
 
@@ -59,10 +60,19 @@ impl ArtiRuntime {
         )
         .map_err(|error| error.to_string())?;
 
+        let socks_port = match env::var("TORBRIDGE_SOCKS_PORT") {
+            Ok(value) => value
+                .parse::<u16>()
+                .ok()
+                .filter(|port| *port > 0)
+                .ok_or_else(|| "TORBRIDGE_SOCKS_PORT must be between 1 and 65535".to_owned())?,
+            Err(env::VarError::NotPresent) => 9150,
+            Err(_) => return Err("TORBRIDGE_SOCKS_PORT is not valid UTF-8".to_owned()),
+        };
         let data_dir = env::var_os("TORBRIDGE_ARTI_DATA_DIR")
             .map(PathBuf::from)
             .unwrap_or_else(default_data_dir);
-        let config_file = write_managed_config(&data_dir)
+        let config_file = write_managed_config(&data_dir, socks_port)
             .map_err(|_| "Managed Arti configuration could not be prepared".to_owned())?;
         let config = ArtiLaunchConfig::new(executable, config_file, &data_dir)
             .map_err(|error| error.to_string())?;
@@ -73,6 +83,7 @@ impl ArtiRuntime {
                 Duration::from_secs(8),
             ),
             data_dir,
+            socks_port,
             rpc_connection: None,
         })
     }
@@ -135,7 +146,7 @@ impl ArtiRuntime {
             process,
             ..StatusSnapshot::default()
         };
-        let socks_reachable = socks_listener_reachable();
+        let socks_reachable = socks_listener_reachable(self.socks_port);
 
         match self.bootstrap_status() {
             Ok(bootstrap) => {
@@ -251,8 +262,10 @@ impl RuntimeManager {
     }
 }
 
-fn socks_listener_reachable() -> bool {
-    let address: SocketAddr = "127.0.0.1:9150".parse().expect("static loopback address");
+fn socks_listener_reachable(port: u16) -> bool {
+    let address: SocketAddr = format!("127.0.0.1:{port}")
+        .parse()
+        .expect("validated loopback port");
     socks5_no_auth_handshake(address)
 }
 
