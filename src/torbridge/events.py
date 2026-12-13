@@ -29,6 +29,11 @@ _SECRET_RE = re.compile(
 _BEARER_RE = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/-]+=*")
 
 
+_SECRET_NAME_RE = re.compile(
+    r"(?i)(token|access_token|refresh_token|api[_-]?key|secret|password|authorization|auth|session|cookie)"
+)
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
 
