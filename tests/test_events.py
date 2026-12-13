@@ -122,6 +122,20 @@ class ResearchEventStoreTests(unittest.TestCase):
         self.store.complete_control_request(request_id, status="completed")
         self.assertFalse(self.store.has_pending_control_requests())
 
+    def test_control_requests_are_claimed_only_for_locally_owned_runs(self):
+        local_run = self.store.create_run("local")
+        other_run = self.store.create_run("other")
+        self.store.set_run_status(local_run, "running")
+        self.store.set_run_status(other_run, "running")
+        local_request = self.store.queue_control_request(local_run, "pause")
+        other_request = self.store.queue_control_request(other_run, "pause")
+
+        claimed = self.store.claim_control_requests(run_ids=[local_run])
+        self.assertEqual([item["request_id"] for item in claimed], [local_request])
+        self.assertEqual(self.store.get_control_request(other_request)["status"], "pending")
+        self.assertTrue(self.store.has_pending_control_requests(run_ids=[other_run]))
+        self.assertFalse(self.store.has_pending_control_requests(run_ids=[local_run]))
+
     def test_control_request_rejects_invalid_action_and_terminal_run(self):
         run_id = self.store.create_run()
         with self.assertRaises(ValueError):
