@@ -4,13 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "torbridge"
-version = "0.1.0"
-description = "Local read-only MCP connector for documentation browsing through a SOCKS5 proxy"
+version = "0.2.0"
+description = "Local read-only MCP research connector with live MCP Apps UI and SOCKS5 support"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
 authors = [{ name = "TorBridge contributors" }]
-dependencies = []
+dependencies = ["mcp>=2.3.0,<3"]
 
 [project.scripts]
 torbridge = "torbridge.cli:main"
@@ -19,3 +19,6 @@ torbridge-gui = "torbridge.gui:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+torbridge = ["ui/*.html"]
