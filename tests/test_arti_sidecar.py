@@ -90,6 +90,29 @@ class ArtiSidecarBridgeTests(unittest.TestCase):
         finally:
             client.close()
 
+    def test_unsupported_protocol_version_is_rejected(self) -> None:
+        incompatible = FAKE_SIDECAR.replace('"protocol_version": 1', '"protocol_version": 2')
+        client = ArtiSidecarClient(
+            sys.executable,
+            command=[sys.executable, "-u", "-c", incompatible],
+        )
+        try:
+            with self.assertRaisesRegex(ArtiSidecarError, "protocol version"):
+                client.status()
+        finally:
+            client.close()
+
+    def test_non_object_response_is_rejected(self) -> None:
+        client = ArtiSidecarClient(
+            sys.executable,
+            command=[sys.executable, "-u", "-c", "print('[]', flush=True)"],
+        )
+        try:
+            with self.assertRaisesRegex(ArtiSidecarError, "JSON object"):
+                client.status()
+        finally:
+            client.close()
+
     def test_unknown_operation_is_rejected_before_starting_process(self) -> None:
         client = self.make_client()
         try:
