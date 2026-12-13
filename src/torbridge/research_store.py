@@ -100,6 +100,8 @@ class ResearchStore:
         )
 
     def create_run(self, run: ResearchRun) -> ResearchRun:
+        if run.state is not RunState.CREATED:
+            raise ValueError("New research runs must start in CREATED state")
         with self._connect() as connection:
             connection.execute(
                 "INSERT INTO research_runs VALUES (?, ?, ?, ?, ?)",
@@ -143,7 +145,19 @@ class ResearchStore:
     def create_approval(self, approval: Approval) -> Approval:
         if approval.state is not ApprovalState.PENDING:
             raise ValueError("New approvals must start in PENDING state")
+        if approval.method != "GET":
+            raise ValueError("Only GET actions can be approved")
         with self._connect() as connection:
+            run_row = connection.execute(
+                "SELECT * FROM research_runs WHERE run_id = ?", (approval.run_id,)
+            ).fetchone()
+            if run_row is None or RunState(run_row["state"]) is not RunState.AWAITING_APPROVAL:
+                raise ValueError("Approvals require an existing run awaiting approval")
+            from .research_policy import normalize_public_url
+            try:
+                normalize_public_url(approval.url)
+            except (TypeError, ValueError) as exc:
+                raise ValueError("Approval destination is not permitted") from exc
             connection.execute(
                 """INSERT INTO research_approvals
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
