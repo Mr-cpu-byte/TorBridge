@@ -6,6 +6,10 @@ class MCPTests(unittest.IsolatedAsyncioTestCase):
     def test_refuses_non_loopback_proxy(self):
         with self.assertRaises(ValueError):
             MCPServer(proxy_host="0.0.0.0")
+    async def test_rejects_zero_proxy_port(self):
+        with self.assertRaises(ValueError):
+            MCPServer(proxy_port=0)
+
     async def test_initialize(self):
         result = await MCPServer().handle_message({"jsonrpc": "2.0", "id": 1, "method": "initialize"})
         self.assertEqual(result["result"]["serverInfo"]["name"], "torbridge-local")
