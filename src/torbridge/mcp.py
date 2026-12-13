@@ -12,9 +12,10 @@ PROTOCOL_VERSION = "2025-11-25"
 
 class MCPServer:
     def __init__(self, proxy_host: str | None = None, proxy_port: int | None = None) -> None:
-        self.proxy_host = proxy_host or os.getenv("TORBRIDGE_SOCKS_HOST", "127.0.0.1")
-        self.proxy_port = proxy_port or int(os.getenv("TORBRIDGE_SOCKS_PORT", "9050"))
-        if self.proxy_host not in {"127.0.0.1", "localhost", "::1"}:
+        configured_host = proxy_host if proxy_host is not None else os.getenv("TORBRIDGE_SOCKS_HOST", "127.0.0.1")
+        self.proxy_host = "127.0.0.1" if configured_host == "localhost" else configured_host
+        self.proxy_port = proxy_port if proxy_port is not None else int(os.getenv("TORBRIDGE_SOCKS_PORT", "9050"))
+        if self.proxy_host not in {"127.0.0.1", "::1"}:
             raise ValueError("TorBridge only connects to a SOCKS5 proxy on this device")
         if not 1 <= self.proxy_port <= 65535:
             raise ValueError("SOCKS5 port must be between 1 and 65535")
