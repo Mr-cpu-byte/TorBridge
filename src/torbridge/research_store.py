@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import sqlite3
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Iterator
 
 from .research_models import (
     Approval, ApprovalState, ResearchAction, ResearchMode, ResearchRun, RunState,
@@ -40,9 +42,10 @@ class ResearchStore:
 
     def __init__(self, database: str | Path) -> None:
         self.database = str(database)
-        if self.database != ":memory:":
-            Path(self.database).parent.mkdir(parents=True, exist_ok=True)
-        with self._connect() as connection:
+        if self.database == ":memory:":
+            raise ValueError("ResearchStore requires a file-backed database for durable state")
+        Path(self.database).parent.mkdir(parents=True, exist_ok=True)
+        with self._connection() as connection:
             connection.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS research_runs (
@@ -61,7 +64,14 @@ class ResearchStore:
                     max_bytes INTEGER NOT NULL,
                     max_text_chars INTEGER NOT NULL,
                     state TEXT NOT NULL,
-                    expires_at TEXT NOT NULL
+                    expires_at TEXT NOT NULL,
+                    UNIQUE(run_id, action_id)
+                );
+                CREATE TABLE IF NOT EXISTS authorized_actions (
+                    run_id TEXT NOT NULL REFERENCES research_runs(run_id),
+                    action_id TEXT NOT NULL,
+                    authorized_at TEXT NOT NULL,
+                    PRIMARY KEY(run_id, action_id)
                 );
                 CREATE INDEX IF NOT EXISTS idx_approvals_run_action
                     ON research_approvals(run_id, action_id);
@@ -74,6 +84,14 @@ class ResearchStore:
         connection.execute("PRAGMA foreign_keys = ON")
         connection.execute("PRAGMA busy_timeout = 10000")
         return connection
+
+    @contextmanager
+    def _connection(self) -> Iterator[sqlite3.Connection]:
+        connection = self._connect()
+        try:
+            yield connection
+        finally:
+            connection.close()
 
     @staticmethod
     def _run_from_row(row: sqlite3.Row) -> ResearchRun:
@@ -102,7 +120,7 @@ class ResearchStore:
     def create_run(self, run: ResearchRun) -> ResearchRun:
         if run.state is not RunState.CREATED:
             raise ValueError("New research runs must start in CREATED state")
-        with self._connect() as connection:
+        with self._connection() as connection:
             connection.execute(
                 "INSERT INTO research_runs VALUES (?, ?, ?, ?, ?)",
                 (run.run_id, run.mode.value, "\n".join(run.scope_hosts),
@@ -255,6 +273,14 @@ class ResearchStore:
             if not decision.allowed:
                 connection.rollback()
                 return decision
+            try:
+                connection.execute(
+                    "INSERT INTO authorized_actions VALUES (?, ?, ?)",
+                    (action.run_id, action.action_id, current_time.astimezone(timezone.utc).isoformat()),
+                )
+            except sqlite3.IntegrityError:
+                connection.rollback()
+                return PolicyDecision(False, "action_already_authorized")
             if approval is not None:
                 changed = connection.execute(
                     """UPDATE research_approvals SET state = ?
