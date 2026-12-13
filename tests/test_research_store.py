@@ -50,11 +50,32 @@ class ResearchStoreTests(unittest.TestCase):
         self.assertFalse(decision.allowed)
         self.assertEqual(decision.reason_code, "run_not_running")
 
-    def test_denied_approval_cannot_authorize(self):
+    def test_consumed_approval_cannot_be_changed(self):
         self._assisted_running_store()
-        # A consumed/approved decision is one-way; a second decision is rejected.
         with self.assertRaises(ValueError):
             self.store.decide_approval("approval-1", False)
+
+    def test_assisted_run_requires_a_new_approval_for_the_next_action(self):
+        self._assisted_running_store()
+        self.assertTrue(self.store.authorize_action(self.action, "approval-1", now=self.now).allowed)
+        self.store.transition_run("run-1", RunState.AWAITING_APPROVAL)
+        next_action = ResearchAction(
+            "run-1", "action-2", "https://docs.python.org/3/library/",
+            expires_at=self.now + timedelta(minutes=2),
+        )
+        next_approval = Approval(
+            "approval-2", "run-1", "action-2", next_action.url,
+            expires_at=self.now + timedelta(minutes=1),
+        )
+        self.store.create_approval(next_approval)
+        self.store.decide_approval("approval-2", True)
+        self.store.transition_run("run-1", RunState.RUNNING)
+        self.assertTrue(self.store.authorize_action(next_action, "approval-2", now=self.now).allowed)
+
+    def test_assisted_run_cannot_start_without_an_approval_phase(self):
+        self.store.create_run(ResearchRun("run-1", ResearchMode.ASSISTED))
+        with self.assertRaises(ValueError):
+            self.store.transition_run("run-1", RunState.RUNNING)
 
     def test_autonomous_action_is_also_single_use(self):
         run = ResearchRun(
