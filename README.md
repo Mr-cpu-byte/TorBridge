@@ -11,6 +11,24 @@ TorBridge is a standalone local MCP connector for read-only technical-documentat
 
 This release does **not** install or launch Tor. A Tor-compatible SOCKS5 service must already be running on loopback (default `127.0.0.1:9050`). A successful SOCKS5 handshake only proves that a proxy listener responds; it does not prove that Tor bootstrap has completed.
 
+## 0.2a live research preview
+
+The first 0.2 slice adds persistent run tracking and a live research panel:
+
+- `research_start` accepts 1–5 distinct allowlisted public documentation URLs and immediately returns a run ID. It validates the complete list before starting, fetches at most two sources concurrently, and records a separate status, duration, title and bounded preview for each source.
+- MCP Apps-compatible chat clients can render the `ui://torbridge/research.html` live panel. It polls observable run events and source previews, and lets the user cancel that run.
+- Text-only MCP clients can call `research_run_status` and `research_run_result` instead.
+- Run metadata and a bounded event trail are stored in SQLite at `~/.torbridge/research.sqlite3` by default (or `TORBRIDGE_DATA_DIR`). Full fetched text is kept only in a bounded in-memory cache; it is not written to the audit database.
+- This first multi-source vertical slice researches agent-supplied URLs; it does not yet discover URLs from a search query. Search-provider integration, pause/resume, managed Tor startup/bootstrap status and the native desktop timeline are subsequent 0.2 steps.
+
+To start the SDK-backed MCP server:
+
+```bash
+torbridge-mcp
+```
+
+The embedded chat panel is a progressive enhancement: it appears only when the connected MCP host negotiates MCP Apps support. TorBridge does not promise a custom panel inside every provider's chat.
+
 ## Safety boundaries
 
 The initial release is restricted to allowlisted technical-documentation hosts. It rejects IP literals, local/private hostnames, `.onion` addresses, credentials in URLs, non-standard ports and redirects. It performs GET only, returns text responses only, and has bounded response sizes. No logins, forms, uploads, downloads, browser automation or remote state changes are supported.
@@ -64,7 +82,7 @@ Tests use a local fake SOCKS5 server. They do not connect to Tor or prove a real
 ## Roadmap
 
 - 0.1: local read-only MCP vertical slice and provider templates
-- 0.2: signed desktop packaging and managed Tor/Arti lifecycle
+- 0.2: persistent research runs, live MCP Apps/desktop views, and managed Tor lifecycle
 - 0.3: secure local Streamable HTTP endpoint
 - 0.4: authenticated relay and provider-specific cloud adapters
 - 0.5: native iOS client and platform-specific network integration
