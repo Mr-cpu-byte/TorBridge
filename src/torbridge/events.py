@@ -7,7 +7,8 @@ import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Iterator, Sequence
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 RUN_STATUSES = frozenset({"queued", "running", "paused", "completed", "partial", "failed", "cancelled"})
 CONTROL_ACTIONS = frozenset({"pause", "resume", "cancel"})
@@ -38,6 +39,21 @@ def _redact(value: str | None, limit: int) -> str | None:
     value = _BEARER_RE.sub("Bearer [REDACTED]", value)
     value = _SECRET_RE.sub(lambda match: f"{match.group(1)}{match.group(2)}[REDACTED]", value)
     return value[:limit]
+
+
+def _redact_url(value: str | None, limit: int) -> str | None:
+    if value is None:
+        return None
+    try:
+        parts = urlsplit(value)
+        query = [
+            (key, "[REDACTED]" if _SECRET_NAME_RE.search(key) else item)
+            for key, item in parse_qsl(parts.query, keep_blank_values=True)
+        ]
+        sanitized = urlunsplit(parts._replace(query=urlencode(query, doseq=True)))
+    except ValueError:
+        return _redact(value, limit)
+    return _redact(sanitized, limit)
 
 
 class ResearchEventStore:
@@ -162,7 +178,7 @@ class ResearchEventStore:
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     run_id, timestamp, event_type.strip(), _redact(tool, 80),
-                    _redact(query, 1000), _redact(url, 2048), _redact(status, 80),
+                    _redact(query, 1000), _redact_url(url, 2048), _redact(status, 80),
                     duration_ms, byte_count, _redact(title, 200),
                     _redact(preview, MAX_PREVIEW_CHARS), _redact(error_code, 100),
                 ),
@@ -253,17 +269,30 @@ class ResearchEventStore:
             )
         return request_id
 
-    def claim_control_requests(self, limit: int = 20) -> list[dict[str, Any]]:
+    def claim_control_requests(
+        self, limit: int = 20, *, run_ids: Sequence[str] | None = None
+    ) -> list[dict[str, Any]]:
         if not isinstance(limit, int) or not 1 <= limit <= 50:
             raise ValueError("limit must be between 1 and 50")
+        if run_ids is not None and not run_ids:
+            return []
         claimed: list[dict[str, Any]] = []
         timestamp = _now()
         with self._connection() as connection:
-            rows = connection.execute(
-                """SELECT * FROM research_control_requests
-                   WHERE status = 'pending' ORDER BY created_at ASC LIMIT ?""",
-                (limit,),
-            ).fetchall()
+            if run_ids is None:
+                rows = connection.execute(
+                    """SELECT * FROM research_control_requests
+                       WHERE status = 'pending' ORDER BY created_at ASC LIMIT ?""",
+                    (limit,),
+                ).fetchall()
+            else:
+                placeholders = ",".join("?" for _ in run_ids)
+                rows = connection.execute(
+                    f"""SELECT * FROM research_control_requests
+                        WHERE status = 'pending' AND run_id IN ({placeholders})
+                        ORDER BY created_at ASC LIMIT ?""",
+                    (*run_ids, limit),
+                ).fetchall()
             for row in rows:
                 cursor = connection.execute(
                     """UPDATE research_control_requests
@@ -298,11 +327,21 @@ class ResearchEventStore:
             if cursor.rowcount == 0:
                 raise ValueError("Unknown or unclaimed control request")
 
-    def has_pending_control_requests(self) -> bool:
+    def has_pending_control_requests(self, *, run_ids: Sequence[str] | None = None) -> bool:
+        if run_ids is not None and not run_ids:
+            return False
         with self._connection() as connection:
-            row = connection.execute(
-                "SELECT 1 FROM research_control_requests WHERE status = 'pending' LIMIT 1"
-            ).fetchone()
+            if run_ids is None:
+                row = connection.execute(
+                    "SELECT 1 FROM research_control_requests WHERE status = 'pending' LIMIT 1"
+                ).fetchone()
+            else:
+                placeholders = ",".join("?" for _ in run_ids)
+                row = connection.execute(
+                    f"""SELECT 1 FROM research_control_requests
+                        WHERE status = 'pending' AND run_id IN ({placeholders}) LIMIT 1""",
+                    tuple(run_ids),
+                ).fetchone()
             return row is not None
 
     def get_control_request(self, request_id: str) -> dict[str, Any] | None:
