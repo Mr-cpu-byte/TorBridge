@@ -13,9 +13,7 @@ EXPECTED_TOOLS = {
     "research_run_status",
     "research_run_result",
     "research_run_control_text",
-    "arti_start",
     "arti_status",
-    "arti_stop",
 }
 
 
@@ -80,13 +78,6 @@ class _FakeArtiClient:
     def status(self):
         return {"process": "running", "bootstrap": "ready"}
 
-    def start(self):
-        return {"process": "running", "bootstrap": "bootstrapping"}
-
-    def stop(self):
-        return {"process": "stopped"}
-
-
 class LocalToolExecutorTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.executor = LocalToolExecutor(
@@ -134,19 +125,17 @@ class LocalToolExecutorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(control["status"], "paused")
 
 
-    async def test_dispatches_managed_arti_lifecycle_tools(self):
+    async def test_only_read_only_arti_status_is_agent_accessible(self):
         status = json.loads(await self.executor.execute("arti_status", {}))
         self.assertEqual(status["status"]["bootstrap"], "ready")
-
-        started = json.loads(await self.executor.execute("arti_start", {}))
-        self.assertEqual(started["status"]["bootstrap"], "bootstrapping")
-
-        stopped = json.loads(await self.executor.execute("arti_stop", {}))
-        self.assertEqual(stopped["status"]["process"], "stopped")
+        for name in ("arti_start", "arti_stop"):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                await self.executor.execute(name, {})
 
     async def test_rejects_unknown_tools_and_unexpected_arguments(self):
-        with self.assertRaises(ValueError):
-            await self.executor.execute("unknown_tool", {})
+        for name in ("unknown_tool", "arti_start", "arti_stop"):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                await self.executor.execute(name, {})
         with self.assertRaises(ValueError):
             await self.executor.execute("tor_connection_status", {"url": "https://docs.python.org/"})
         with self.assertRaises(ValueError):
