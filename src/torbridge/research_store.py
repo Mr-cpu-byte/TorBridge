@@ -17,8 +17,8 @@ from .research_policy import PolicyDecision, evaluate_action
 _ALLOWED_TRANSITIONS = {
     RunState.CREATED: {RunState.AWAITING_APPROVAL, RunState.RUNNING, RunState.CANCELLED, RunState.FAILED},
     RunState.AWAITING_APPROVAL: {RunState.RUNNING, RunState.PAUSED, RunState.CANCELLING, RunState.CANCELLED, RunState.FAILED},
-    RunState.RUNNING: {RunState.PAUSED, RunState.CANCELLING, RunState.COMPLETED, RunState.FAILED},
-    RunState.PAUSED: {RunState.RUNNING, RunState.CANCELLING, RunState.CANCELLED, RunState.FAILED},
+    RunState.RUNNING: {RunState.AWAITING_APPROVAL, RunState.PAUSED, RunState.CANCELLING, RunState.COMPLETED, RunState.FAILED},
+    RunState.PAUSED: {RunState.RUNNING, RunState.AWAITING_APPROVAL, RunState.CANCELLING, RunState.CANCELLED, RunState.FAILED},
     RunState.CANCELLING: {RunState.CANCELLED, RunState.FAILED},
     RunState.CANCELLED: set(),
     RunState.COMPLETED: set(),
@@ -147,6 +147,22 @@ class ResearchStore:
                 connection.rollback()
                 raise KeyError(f"Unknown research run: {run_id}")
             current = RunState(row["state"])
+            mode = ResearchMode(row["mode"])
+            if new_state is RunState.AWAITING_APPROVAL and mode is not ResearchMode.ASSISTED:
+                connection.rollback()
+                raise ValueError("Only assisted runs can enter AWAITING_APPROVAL")
+            if current is RunState.PAUSED and new_state is RunState.RUNNING and mode is ResearchMode.ASSISTED:
+                connection.rollback()
+                raise ValueError("Assisted runs must obtain a new approval before resuming")
+            if current is RunState.AWAITING_APPROVAL and new_state is RunState.RUNNING and mode is ResearchMode.ASSISTED:
+                approved = connection.execute(
+                    """SELECT 1 FROM research_approvals
+                    WHERE run_id = ? AND state = ? AND expires_at > ? LIMIT 1""",
+                    (run_id, ApprovalState.APPROVED.value, datetime.now(timezone.utc).isoformat()),
+                ).fetchone()
+                if approved is None:
+                    connection.rollback()
+                    raise ValueError("An active approval is required before an assisted run can resume")
             if new_state not in _ALLOWED_TRANSITIONS[current]:
                 connection.rollback()
                 raise ValueError(f"Invalid run transition: {current.value} -> {new_state.value}")
