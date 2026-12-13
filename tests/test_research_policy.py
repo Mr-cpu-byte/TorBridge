@@ -70,6 +70,15 @@ class ResearchPolicyTests(unittest.TestCase):
         decision = evaluate_action(self.action, run, now=self.now)
         self.assertEqual(decision.reason_code, "outside_scope")
 
+    def test_rejects_scope_entries_that_are_not_bare_hosts(self):
+        for malformed_scope in ("docs.python.org/path", "docs.python.org\\nattacker.com",
+                                "user@docs.python.org", "docs.python.org:443"):
+            run = ResearchRun("run-1", ResearchMode.AUTONOMOUS,
+                              (malformed_scope,), state=RunState.RUNNING)
+            with self.subTest(scope=malformed_scope):
+                decision = evaluate_action(self.action, run, now=self.now)
+                self.assertEqual(decision.reason_code, "outside_scope")
+
     def test_denies_non_allowlisted_destination(self):
         unsafe = ResearchAction("run-1", "action-4", "https://example.com/",
                                 expires_at=self.now + timedelta(minutes=2))
