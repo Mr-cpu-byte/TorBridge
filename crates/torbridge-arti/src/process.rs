@@ -281,14 +281,28 @@ pub struct ArtiLaunchConfig {
 
 /// Write the minimal managed Arti configuration. RPC is enabled explicitly and
 /// the SOCKS listener is restricted to IPv4 loopback.
-pub fn write_managed_config(data_dir: impl AsRef<Path>) -> Result<PathBuf, SupervisorError> {
+pub fn write_managed_config(
+    data_dir: impl AsRef<Path>,
+    socks_port: u16,
+) -> Result<PathBuf, SupervisorError> {
+    if socks_port == 0 {
+        return Err(SupervisorError::ProcessIo);
+    }
     fs::create_dir_all(data_dir.as_ref()).map_err(|_| SupervisorError::ProcessIo)?;
     let data_dir = data_dir
         .as_ref()
         .canonicalize()
         .map_err(|_| SupervisorError::ProcessIo)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&data_dir, fs::Permissions::from_mode(0o700))
+            .map_err(|_| SupervisorError::ProcessIo)?;
+    }
     let config_file = data_dir.join("arti.toml");
-    let config = "[proxy]\nsocks_listen = [\"127.0.0.1:9150\"]\n\n[rpc]\nenable = true\n";
+    let config = format!(
+        "[proxy]\nsocks_listen = [\"127.0.0.1:{socks_port}\"]\n\n[rpc]\nenable = true\n"
+    );
     fs::write(&config_file, config).map_err(|_| SupervisorError::ProcessIo)?;
     #[cfg(unix)]
     {
