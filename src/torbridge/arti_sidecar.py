@@ -84,6 +84,10 @@ class ArtiSidecarClient:
             response = json.loads(line)
         except json.JSONDecodeError as exc:
             raise ArtiSidecarError("Arti sidecar returned invalid JSON") from exc
+        if not isinstance(response, dict):
+            raise ArtiSidecarError("Arti sidecar response must be a JSON object")
+        if response.get("protocol_version") != 1:
+            raise ArtiSidecarError("Arti sidecar protocol version is not supported")
         if response.get("request_id") != request_id:
             raise ArtiSidecarError("Arti sidecar response ID did not match the request")
         if not response.get("ok"):
