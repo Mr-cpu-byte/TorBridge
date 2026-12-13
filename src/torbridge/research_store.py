@@ -151,6 +151,9 @@ class ResearchStore:
             if new_state is RunState.AWAITING_APPROVAL and mode is not ResearchMode.ASSISTED:
                 connection.rollback()
                 raise ValueError("Only assisted runs can enter AWAITING_APPROVAL")
+            if current is RunState.CREATED and new_state is RunState.RUNNING and mode is ResearchMode.ASSISTED:
+                connection.rollback()
+                raise ValueError("Assisted runs must request approval before starting")
             if current is RunState.PAUSED and new_state is RunState.RUNNING and mode is ResearchMode.ASSISTED:
                 connection.rollback()
                 raise ValueError("Assisted runs must obtain a new approval before resuming")
