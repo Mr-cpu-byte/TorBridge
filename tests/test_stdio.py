@@ -26,12 +26,11 @@ class StdioTests(unittest.IsolatedAsyncioTestCase):
                 "research_run_status",
                 "research_run_result",
                 "research_run_control_text",
-                "arti_start",
                 "arti_status",
-                "arti_stop",
             }
             self.assertTrue(expected_tools.issubset(tool_names))
             self.assertLessEqual(tool_names, expected_tools | {"research_run_control"})
+            self.assertFalse({"arti_start", "arti_stop"} & tool_names)
 
 
 if __name__ == "__main__":
