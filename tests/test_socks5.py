@@ -35,6 +35,16 @@ class Socks5Tests(unittest.IsolatedAsyncioTestCase):
         finally:
             writer.close()
             await writer.wait_closed()
+    async def test_rejects_non_loopback_proxy_host(self):
+        with self.assertRaisesRegex(ValueError, "loopback"):
+            await socks5_http_get("http://docs.python.org/", proxy_host="example.com")
+
+    async def test_rejects_invalid_proxy_limits(self):
+        for kwargs in ({"proxy_port": 0}, {"max_bytes": 0}, {"timeout": 0},
+                       {"timeout": float("nan")}):
+            with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
+                await socks5_http_get("http://docs.python.org/", **kwargs)
+
     async def test_fetches_via_socks5_domain_mode(self):
         response = await socks5_http_get("http://docs.python.org/hello", proxy_host="127.0.0.1",
                                          proxy_port=self.port, timeout=2, max_bytes=1024)
