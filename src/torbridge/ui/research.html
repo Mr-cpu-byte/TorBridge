@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TorBridge Live Research</title>
+  <style>
+    :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+    body { margin: 0; padding: 14px; color: var(--color-text-primary, #202124); background: var(--color-background-primary, #fff); }
+    header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+    h1 { font-size: 16px; margin: 0; }
+    #status { font-size: 12px; color: var(--color-text-secondary, #666); }
+    #empty { padding: 12px; border: 1px solid var(--color-border, #ddd); border-radius: 10px; font-size: 13px; }
+    #timeline { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+    #timeline li { border: 1px solid var(--color-border, #ddd); border-radius: 9px; padding: 9px 10px; font-size: 12px; overflow-wrap: anywhere; }
+    .event-title { display: block; font-weight: 650; margin-bottom: 3px; }
+    .event-meta { color: var(--color-text-secondary, #666); }
+    a { color: var(--color-text-accent, #2463eb); }
+    pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 220px; overflow: auto; font: inherit; font-size: 12px; padding: 10px; background: var(--color-background-secondary, #f5f5f5); border-radius: 8px; }
+    footer { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
+    button { border: 1px solid var(--color-border, #aaa); border-radius: 8px; padding: 7px 11px; background: transparent; color: inherit; }
+    button:disabled { opacity: .45; }
+    small { color: var(--color-text-secondary, #666); }
+  </style>
+</head>
+<body>
+  <header><h1>TorBridge · Live Research</h1><span id="status" role="status" aria-live="polite">Waiting for agent…</span></header>
+  <p id="empty">When the agent starts a TorBridge research run, its observable actions and source results will appear here.</p>
+  <ol id="timeline" aria-live="polite"></ol>
+  <section id="result-section" hidden><h2>Fetched text</h2><pre id="result-text"></pre></section>
+  <footer><button id="cancel" type="button" disabled>Cancel this run</button><small>Shows tool actions and results, not private model reasoning.</small></footer>
+  <script>
+  (() => {
+    "use strict";
+    const parent = window.parent;
+    const pending = new Map();
+    let nextId = 1, initialized = false, runId = null, lastEventId = 0, pollCount = 0, stopped = false, pollTimer = null;
+    const statusEl = document.getElementById("status"), emptyEl = document.getElementById("empty");
+    const timelineEl = document.getElementById("timeline"), cancelButton = document.getElementById("cancel");
+    const resultSection = document.getElementById("result-section"), resultText = document.getElementById("result-text");
+
+    function request(method, params = {}) {
+      return new Promise((resolve, reject) => {
+        const id = nextId++;
+        const timeout = window.setTimeout(() => {
+          if (pending.has(id)) { pending.delete(id); reject(new Error("The chat host did not respond in time.")); }
+        }, 10000);
+        pending.set(id, { resolve, reject, timeout });
+        parent.postMessage({ jsonrpc: "2.0", id, method, params }, "*");
+      });
+    }
+    const app = {
+      callServerTool({ name, arguments: args = {} }) {
+        if (!initialized) return Promise.reject(new Error("Research panel is not connected yet."));
+        return request("tools/call", { name, arguments: args });
+      }
+    };
+    function textFromResult(result) {
+      const block = result && Array.isArray(result.content) ? result.content.find(item => item && item.type === "text") : null;
+      return block && typeof block.text === "string" ? block.text : "";
+    }
+    function parseToolJson(result) {
+      const text = textFromResult(result);
+      if (!text) throw new Error("The server returned no readable result.");
+      return JSON.parse(text);
+    }
+    function stopPolling() {
+      stopped = true;
+      if (pollTimer !== null) window.clearTimeout(pollTimer);
+      pollTimer = null;
+      cancelButton.disabled = true;
+    }
+    function addEvent(event) {
+      if (typeof event.event_id === "number") lastEventId = Math.max(lastEventId, event.event_id);
+      const item = document.createElement("li"), title = document.createElement("span"), meta = document.createElement("span");
+      title.className = "event-title"; title.textContent = String(event.title || event.event_type || "Research event"); item.appendChild(title);
+      meta.className = "event-meta"; meta.textContent = [event.timestamp, event.event_type, event.status].filter(Boolean).join(" · "); item.appendChild(meta);
+      if (typeof event.url === "string") {
+        try {
+          const parsed = new URL(event.url);
+          if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+            const link = document.createElement("a"); link.href = parsed.href; link.target = "_blank";
+            link.rel = "noopener noreferrer"; link.textContent = parsed.hostname;
+            item.appendChild(document.createTextNode(" · ")); item.appendChild(link);
+          }
+        } catch (_) { /* Invalid source URLs are shown only as event metadata. */ }
+      }
+      if (event.preview) { const preview = document.createElement("pre"); preview.textContent = String(event.preview); item.appendChild(preview); }
+      timelineEl.appendChild(item); emptyEl.hidden = true;
+    }
+    async function showResult() {
+      try {
+        const response = await app.callServerTool({ name: "research_run_result", arguments: { run_id: runId } });
+        if (response.isError) return;
+        const data = parseToolJson(response);
+        if (data.available && typeof data.text === "string") { resultText.textContent = data.text; resultSection.hidden = false; }
+      } catch (_) { statusEl.textContent = "Completed · result preview unavailable"; }
+    }
+    async function poll() {
+      if (stopped || !runId) return;
+      pollCount += 1;
+      if (pollCount > 240) { statusEl.textContent = "Still running · live view paused after 6 minutes"; stopPolling(); return; }
+      try {
+        const response = await app.callServerTool({ name: "research_run_status", arguments: { run_id: runId, after_event_id: lastEventId } });
+        if (response.isError) throw new Error(textFromResult(response) || "Could not read run status.");
+        const data = parseToolJson(response);
+        for (const event of (data.events || [])) addEvent(event);
+        const state = data.run && data.run.status ? data.run.status : "running";
+        statusEl.textContent = state === "partial" ? "Completed · some sources failed" : state.charAt(0).toUpperCase() + state.slice(1);
+        if (["completed", "partial", "failed", "cancelled"].includes(state)) {
+          stopPolling();
+          if (state === "completed") await showResult();
+          return;
+        }
+      } catch (error) { statusEl.textContent = "Update error · " + String(error.message || error); }
+      if (!stopped) pollTimer = window.setTimeout(poll, 1500);
+    }
+    async function startRun(data) {
+      if (!data || typeof data.run_id !== "string") return;
+      runId = data.run_id; lastEventId = 0; pollCount = 0; stopped = false; cancelButton.disabled = false;
+      statusEl.textContent = "Research started"; await poll();
+    }
+    async function cancelRun() {
+      if (!runId || stopped) return;
+      cancelButton.disabled = true; statusEl.textContent = "Cancelling…";
+      try {
+        const response = await app.callServerTool({ name: "research_run_control", arguments: { run_id: runId, action: "cancel" } });
+        if (response.isError) throw new Error(textFromResult(response));
+        statusEl.textContent = "Cancelled";
+      } catch (error) { statusEl.textContent = "Could not cancel · " + String(error.message || error); }
+      stopPolling();
+    }
+    window.addEventListener("message", event => {
+      if (event.source !== parent) return;
+      const message = event.data;
+      if (!message || message.jsonrpc !== "2.0") return;
+      if (Object.prototype.hasOwnProperty.call(message, "id") && pending.has(message.id)) {
+        const waiter = pending.get(message.id); pending.delete(message.id); window.clearTimeout(waiter.timeout);
+        if (message.error) waiter.reject(new Error(message.error.message || "Host request failed."));
+        else waiter.resolve(message.result || {});
+        return;
+      }
+      if (message.method === "ui/notifications/tool-result") {
+        try { void startRun(parseToolJson(message.params || {})); } catch (_) { /* Ignore results from other tools. */ }
+      } else if (message.method === "ui/notifications/request-teardown") stopPolling();
+      else if (message.method === "ui/resource-teardown" && message.id !== undefined) {
+        stopPolling(); parent.postMessage({ jsonrpc: "2.0", id: message.id, result: {} }, "*");
+      }
+    });
+    cancelButton.addEventListener("click", cancelRun);
+    window.addEventListener("pagehide", stopPolling);
+    request("ui/initialize", {
+      appInfo: { name: "TorBridge Live Research", version: "0.2.0" },
+      appCapabilities: {}, protocolVersion: "2026-01-26"
+    }).then(() => {
+      initialized = true;
+      parent.postMessage({ jsonrpc: "2.0", method: "ui/notifications/initialized" }, "*");
+      statusEl.textContent = "Connected · waiting for agent";
+    }).catch(error => { statusEl.textContent = "Chat UI unavailable · " + String(error.message || error); });
+  })();
+  </script>
+</body>
+</html>

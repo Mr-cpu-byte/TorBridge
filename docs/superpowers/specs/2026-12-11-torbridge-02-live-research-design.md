@@ -1,6 +1,6 @@
 # TorBridge 0.2 — Live Research, Audit Trail and Managed Tor
 
-Status: Draft for user approval
+Status: Approved by user on 2026-12-11
 Date: 2026-12-11
 
 ## Goal
@@ -41,6 +41,27 @@ TorBridge Desktop becomes a two-pane research workspace:
 The right pane is a live event timeline, not hidden chain-of-thought. It shows observable actions and outputs: tool called, normalized query, requested URL/domain, connection state, source title, HTTP result, elapsed time, extracted text preview, errors, approvals, and cancellation. It must not display private model reasoning or internal hidden thoughts.
 
 External chat clients that only support MCP tools receive tool results and source metadata in their own chat. A TorBridge live pane can only appear inside TorBridge Desktop or a provider client that explicitly supports a compatible UI extension; do not promise an embedded panel in every vendor's chat UI.
+
+
+## Chat-embedded research window (MCP Apps)
+
+Research confirmed that the official MCP Python SDK provides the MCP Apps extension. TorBridge will use this standard for clients that negotiate `io.modelcontextprotocol/ui` and the `text/html;profile=mcp-app` MIME type:
+
+- A model-visible research-start tool returns a run ID and meaningful text immediately.
+- The tool binds to a `ui://` HTML resource rendered by compatible hosts in a sandboxed iframe.
+- The UI receives the initial run ID, then polls an app-only `research_run_status` tool for ordered event updates and source cards. Polling is bounded and stops when the run is complete, failed or cancelled.
+- Pause/resume/cancel controls call app-only run-control tools. Server-side policy remains authoritative; the UI cannot expand host permissions.
+- Text-only clients receive useful run status and results without the UI. TorBridge Desktop remains the fallback view.
+- Use the official Python SDK's `Apps` extension and `client_supports_apps(ctx)`; do not hand-roll the extension handshake.
+- Keep the UI self-contained, sandboxed, with no external scripts, no unnecessary browser permissions, and a restrictive resource CSP.
+
+Official implementation references:
+- Python SDK MCP Apps guide: https://py.sdk.modelcontextprotocol.io/advanced/apps/
+- Python SDK Apps API: https://py.sdk.modelcontextprotocol.io/api/mcp/server/apps/
+- MCP Apps overview: https://apps.extensions.modelcontextprotocol.io/api/documents/overview.html
+- OpenAI MCP UI guidance: https://developers.openai.com/plugins/build/chatgpt-ui
+
+The MCP Python SDK 2.3.0 is the latest stable release found during this implementation research (PyPI release history checked 2026-12-11). Pin the dependency to the stable 2.x line, excluding 3.x.
 
 ## Architecture
 
@@ -115,7 +136,11 @@ Use the Tor Project's supported Tor client distribution and control protocol for
 - Add pause/cancel and source collection.
 - Add tests for interrupted runs, tool failures and untrusted page instructions.
 
-### 0.2d — live desktop research pane
+### 0.2d — live research panes (chat and desktop)
+- Add an MCP Apps view for compatible MCP hosts using the official Python SDK extension.
+- Use a model-visible start tool plus app-only status/control tools so the panel can poll a running research job.
+- Preserve useful text-only responses for clients that do not support MCP Apps.
+- Keep the native desktop pane as a fallback and run-history view.
 - Replace the status-only window with a two-pane research workspace.
 - Render live event timeline, source cards, previews and run history.
 - Add pause/resume/cancel and export controls.
@@ -124,7 +149,7 @@ Use the Tor Project's supported Tor client distribution and control protocol for
 ### 0.2e — provider adapters
 - Keep the existing MCP STDIO configuration path.
 - Add a documented local-service bridge so external MCP clients and the desktop UI share event state.
-- Add provider-specific UI extension only where the provider explicitly supports it; otherwise show activity in TorBridge Desktop and return citations/results in the provider chat.
+- Use MCP Apps where a provider client explicitly supports the standard; otherwise show activity in TorBridge Desktop and return citations/results in the provider chat.
 
 ## Acceptance criteria
 
