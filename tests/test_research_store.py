@@ -93,6 +93,23 @@ class ResearchStoreTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.store.transition_run("run-1", RunState.RUNNING)
 
+    def test_scope_storage_cannot_split_a_malformed_host_into_a_new_permission(self):
+        run = ResearchRun(
+            "run-1", ResearchMode.AUTONOMOUS,
+            ("docs.python.org\\ngithub.com",),
+        )
+        self.store.create_run(run)
+        restored = self.store.get_run("run-1")
+        self.assertEqual(restored.scope_hosts, ("docs.python.org\\ngithub.com",))
+        self.store.transition_run("run-1", RunState.RUNNING)
+        github_action = ResearchAction(
+            "run-1", "github-action", "https://github.com/",
+            expires_at=self.now + timedelta(minutes=2),
+        )
+        decision = self.store.authorize_action(github_action, now=self.now)
+        self.assertFalse(decision.allowed)
+        self.assertEqual(decision.reason_code, "outside_scope")
+
     def test_new_run_must_start_created(self):
         run = ResearchRun(
             "run-1", ResearchMode.AUTONOMOUS, state=RunState.RUNNING
