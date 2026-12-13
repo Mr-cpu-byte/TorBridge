@@ -38,6 +38,8 @@ def _host_is_in_scope(host: str, scope_hosts: tuple[str, ...]) -> bool:
             _, validated_scope = normalize_public_url(f"https://{candidate}/")
         except (TypeError, ValueError):
             continue
+        if candidate != validated_scope:
+            continue
         if host == validated_scope or host.endswith("." + validated_scope):
             return True
     return False
