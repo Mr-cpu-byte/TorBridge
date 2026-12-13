@@ -64,8 +64,7 @@ class ResearchStore:
                     max_bytes INTEGER NOT NULL,
                     max_text_chars INTEGER NOT NULL,
                     state TEXT NOT NULL,
-                    expires_at TEXT NOT NULL,
-                    UNIQUE(run_id, action_id)
+                    expires_at TEXT NOT NULL
                 );
                 CREATE TABLE IF NOT EXISTS authorized_actions (
                     run_id TEXT NOT NULL REFERENCES research_runs(run_id),
