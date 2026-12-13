@@ -50,7 +50,7 @@ class ResearchEventStoreTests(unittest.TestCase):
         run_id = self.store.create_run()
         self.store.append_event(
             run_id, "query_submitted", query="token=supersecret&topic=docs",
-            url="https://docs.python.org/?api_key=abc123&section=asyncio",
+            url="https://docs.python.org/?api%5Fkey=abc123&section=asyncio",
             preview="x" * 500,
         )
         event = self.store.get_events(run_id)[-1]
