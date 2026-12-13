@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from urllib.parse import urlunsplit
 
-from .research_models import Approval, ApprovalState, ResearchAction, ResearchMode
+from .research_models import Approval, ApprovalState, ResearchAction, ResearchRun, RunState
 from .safety import validate_target_url
 
 
@@ -45,20 +45,24 @@ def _host_is_in_scope(host: str, scope_hosts: tuple[str, ...]) -> bool:
 
 def evaluate_action(
     action: ResearchAction,
-    mode: ResearchMode,
+    run: ResearchRun,
     *,
-    scope_hosts: tuple[str, ...] | None = None,
     approval: Approval | None = None,
     now: datetime | None = None,
 ) -> PolicyDecision:
-    """Evaluate one action; approval objects must come from the approval service.
+    """Perform a non-consuming policy preflight for an action.
 
-    The assisted-mode approval comparison is deliberately exact. Callers must
-    obtain `approval` from the trusted local approval store, never from an agent.
+    This function alone is never an execution authorization. Assisted-mode
+    execution must go through ResearchStore.authorize_action(), which consumes
+    the approval in the same transaction that checks the current run state.
     """
     current_time = now or datetime.now(timezone.utc)
     if current_time.tzinfo is None or current_time.utcoffset() is None:
         raise ValueError("now must be a timezone-aware datetime")
+    if not isinstance(run, ResearchRun) or run.run_id != action.run_id:
+        return PolicyDecision(False, "run_mismatch")
+    if run.state is not RunState.RUNNING:
+        return PolicyDecision(False, "run_not_running")
     if action.method != "GET":
         return PolicyDecision(False, "method_not_allowed")
     if action.expires_at <= current_time:
@@ -68,17 +72,19 @@ def evaluate_action(
     except (TypeError, ValueError):
         return PolicyDecision(False, "invalid_destination")
 
-    if mode == ResearchMode.AUTONOMOUS:
-        if not scope_hosts:
+    if run.mode.value == "autonomous":
+        if approval is not None:
+            return PolicyDecision(False, "unexpected_approval", normalized_url)
+        if not run.scope_hosts:
             return PolicyDecision(False, "scope_required", normalized_url)
-        if not _host_is_in_scope(host, tuple(scope_hosts)):
+        if not _host_is_in_scope(host, run.scope_hosts):
             return PolicyDecision(False, "outside_scope", normalized_url)
         return PolicyDecision(True, "allowed", normalized_url)
 
-    if mode == ResearchMode.ASSISTED:
+    if run.mode.value == "assisted":
         if approval is None:
             return PolicyDecision(False, "approval_required", normalized_url)
-        if approval.state != ApprovalState.APPROVED or approval.expires_at <= current_time:
+        if approval.state is not ApprovalState.APPROVED or approval.expires_at <= current_time:
             return PolicyDecision(False, "approval_not_current", normalized_url)
         try:
             approved_url, _ = normalize_public_url(approval.url)
