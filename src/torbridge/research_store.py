@@ -252,6 +252,13 @@ class ResearchStore:
                 connection.rollback()
                 return PolicyDecision(False, "run_not_found")
             run = self._run_from_row(run_row)
+            already_authorized = connection.execute(
+                "SELECT 1 FROM authorized_actions WHERE run_id = ? AND action_id = ?",
+                (action.run_id, action.action_id),
+            ).fetchone()
+            if already_authorized:
+                connection.rollback()
+                return PolicyDecision(False, "action_already_authorized")
             approval = None
             if run.mode is ResearchMode.ASSISTED:
                 if approval_id is None:
