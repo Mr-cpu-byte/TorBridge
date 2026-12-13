@@ -129,7 +129,7 @@ class ResearchStore:
         return run
 
     def get_run(self, run_id: str) -> ResearchRun | None:
-        with self._connect() as connection:
+        with self._connection() as connection:
             row = connection.execute(
                 "SELECT * FROM research_runs WHERE run_id = ?", (run_id,)
             ).fetchone()
@@ -138,7 +138,7 @@ class ResearchStore:
     def transition_run(self, run_id: str, new_state: RunState) -> ResearchRun:
         if not isinstance(new_state, RunState):
             raise ValueError("new_state must be a RunState")
-        with self._connect() as connection:
+        with self._connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
             row = connection.execute(
                 "SELECT * FROM research_runs WHERE run_id = ?", (run_id,)
@@ -165,7 +165,7 @@ class ResearchStore:
             raise ValueError("New approvals must start in PENDING state")
         if approval.method != "GET":
             raise ValueError("Only GET actions can be approved")
-        with self._connect() as connection:
+        with self._connection() as connection:
             run_row = connection.execute(
                 "SELECT * FROM research_runs WHERE run_id = ?", (approval.run_id,)
             ).fetchone()
@@ -188,7 +188,7 @@ class ResearchStore:
 
     def decide_approval(self, approval_id: str, approved: bool) -> Approval:
         target = ApprovalState.APPROVED if approved else ApprovalState.DENIED
-        with self._connect() as connection:
+        with self._connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
             row = connection.execute(
                 "SELECT * FROM research_approvals WHERE approval_id = ?", (approval_id,)
@@ -217,7 +217,7 @@ class ResearchStore:
         return self._approval_from_row(updated)
 
     def revoke_approval(self, approval_id: str) -> Approval:
-        with self._connect() as connection:
+        with self._connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
             row = connection.execute(
                 "SELECT * FROM research_approvals WHERE approval_id = ?", (approval_id,)
@@ -244,7 +244,7 @@ class ResearchStore:
     ) -> PolicyDecision:
         """Authorize one action; assisted approvals are consumed atomically."""
         current_time = now or datetime.now(timezone.utc)
-        with self._connect() as connection:
+        with self._connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
             run_row = connection.execute(
                 "SELECT * FROM research_runs WHERE run_id = ?", (action.run_id,)
