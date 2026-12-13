@@ -48,11 +48,13 @@
 - `ResearchAction`: run ID, action ID, normalized URL, GET method, content/byte limits and expiry.
 - `PolicyDecision`: allow/deny plus stable reason code.
 
-- [ ] Write tests for allowed read-only actions and denied write methods.
-- [ ] Verify tests fail because the models/policy do not exist.
-- [ ] Implement typed models and deterministic policy checks.
-- [ ] Run targeted tests, then the complete existing test suite.
-- [ ] Commit task.
+- [x] Write tests for allowed read-only actions and denied write methods.
+- [x] Verify tests fail because the models/policy do not exist.
+- [x] Implement typed models and deterministic policy checks.
+- [x] Run targeted tests, then the complete existing test suite.
+- [x] Commit task.
+
+**Task 1 verification:** The branch files were mirrored locally and checked with `python -m compileall -q src tests` and `python -m unittest discover -s tests -v`; all 29 tests passed (14 new tests plus the 15 existing tests).
 
 ### Task 2: Approval lifecycle and audit store
 
