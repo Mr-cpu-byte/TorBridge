@@ -1,4 +1,3 @@
-import asyncio
 import sys
 import unittest
 from pathlib import Path
@@ -9,16 +8,17 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class StdioTests(unittest.IsolatedAsyncioTestCase):
-    async def test_process_starts_and_exposes_research_tools_through_official_client(self):
-        server = StdioServerParameters(
+    async def test_process_initializes_and_lists_research_tools(self):
+        parameters = StdioServerParameters(
             command=sys.executable,
             args=["-m", "torbridge.mcp"],
             env={"PYTHONPATH": str(ROOT / "src")},
         )
-        async with Client(server) as client:
-            tools = await client.list_tools()
-            tool_names = {tool.name for tool in tools.tools}
+        async with Client(parameters) as client:
+            self.assertIsNotNone(client.server_info)
             self.assertEqual(client.server_info.name, "torbridge-local")
+            result = await client.list_tools()
+            tool_names = {tool.name for tool in result.tools}
             self.assertTrue(
                 {
                     "tor_connection_status",
