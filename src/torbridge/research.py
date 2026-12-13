@@ -118,7 +118,8 @@ class ResearchService:
 
     async def _poll_control_requests(self) -> None:
         while True:
-            requests = self.store.claim_control_requests()
+            owned_run_ids = tuple(self._controls)
+            requests = self.store.claim_control_requests(run_ids=owned_run_ids)
             for request in requests:
                 request_id = request["request_id"]
                 try:
@@ -140,7 +141,7 @@ class ResearchService:
                         status="failed",
                         error_code=type(exc).__name__,
                     )
-            if not self._tasks and not self.store.has_pending_control_requests():
+            if not self._tasks and not self.store.has_pending_control_requests(run_ids=tuple(self._controls)):
                 return
             await asyncio.sleep(0.25)
 
