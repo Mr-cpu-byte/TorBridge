@@ -36,10 +36,11 @@ Set these environment variables for the TorBridge MCP process:
 - `TORBRIDGE_ARTI_DATA_DIR`: optional private data directory; TorBridge chooses an OS-specific user data directory if omitted.
 - `TORBRIDGE_SOCKS_PORT`: optional override; the managed Arti default is loopback port 9150.
 
-The managed config binds SOCKS5 and RPC to loopback only. The MCP tools
-`arti_start`, `arti_status` and `arti_stop` report process, RPC and bootstrap
-states separately. A second TorBridge sidecar can attach to an already-running
-managed Arti instance for status, but it will not stop a process it does not own.
+The managed config binds SOCKS5 and RPC to loopback only. The model-facing MCP tool `arti_status` is read-only and reports process, RPC and
+bootstrap states separately. Starting and stopping Arti are reserved for a trusted
+local operator interface; they are not exposed as model tools. A second TorBridge
+sidecar can attach to an already-running managed Arti instance for status, but it
+will not stop a process it does not own.
 
 The integrity manifest must be protected by the signed application package in a
 production release. A hash manifest alone is not a signature.
