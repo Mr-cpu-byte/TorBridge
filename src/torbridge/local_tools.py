@@ -21,8 +21,6 @@ _TOOL_ARGUMENTS: dict[str, tuple[set[str], set[str]]] = {
     "research_run_result": ({"run_id"}, {"run_id"}),
     "research_run_control_text": ({"run_id", "action"}, {"run_id", "action"}),
     "arti_status": (set(), set()),
-    "arti_start": (set(), set()),
-    "arti_stop": (set(), set()),
 }
 
 
@@ -76,18 +74,13 @@ class LocalToolExecutor:
             return await self.proxy.connection_status()
         if name == "tor_fetch_page":
             return await self.proxy.call_tool(name, arguments)
-        if name in {"arti_status", "arti_start", "arti_stop"}:
+        if name == "arti_status":
             if self.arti_client is None:
                 return json.dumps({
                     "configured": False,
                     "error": "Arti sidecar is not configured",
                 })
-            method = {
-                "arti_status": self.arti_client.status,
-                "arti_start": self.arti_client.start,
-                "arti_stop": self.arti_client.stop,
-            }[name]
-            result = await asyncio.to_thread(method)
+            result = await asyncio.to_thread(self.arti_client.status)
             return json.dumps({"configured": True, "status": result}, ensure_ascii=False)
         if name == "research_start":
             result = self.research_service.start_research(arguments["urls"])
