@@ -210,6 +210,8 @@ class ResearchStore:
         return approval
 
     def decide_approval(self, approval_id: str, approved: bool) -> Approval:
+        if not isinstance(approved, bool):
+            raise ValueError("approved must be a boolean")
         target = ApprovalState.APPROVED if approved else ApprovalState.DENIED
         with self._connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
