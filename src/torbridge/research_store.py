@@ -1,0 +1,255 @@
+"""SQLite-backed run and approval lifecycle for TorBridge research actions."""
+from __future__ import annotations
+
+import sqlite3
+from datetime import datetime, timezone
+from pathlib import Path
+
+from .research_models import (
+    Approval, ApprovalState, ResearchAction, ResearchMode, ResearchRun, RunState,
+)
+from .research_policy import PolicyDecision, evaluate_action
+
+
+_ALLOWED_TRANSITIONS = {
+    RunState.CREATED: {RunState.AWAITING_APPROVAL, RunState.RUNNING, RunState.CANCELLED, RunState.FAILED},
+    RunState.AWAITING_APPROVAL: {RunState.RUNNING, RunState.PAUSED, RunState.CANCELLING, RunState.CANCELLED, RunState.FAILED},
+    RunState.RUNNING: {RunState.PAUSED, RunState.CANCELLING, RunState.COMPLETED, RunState.FAILED},
+    RunState.PAUSED: {RunState.RUNNING, RunState.CANCELLING, RunState.CANCELLED, RunState.FAILED},
+    RunState.CANCELLING: {RunState.CANCELLED, RunState.FAILED},
+    RunState.CANCELLED: set(),
+    RunState.COMPLETED: set(),
+    RunState.FAILED: set(),
+}
+
+
+def _dt(value: str) -> datetime:
+    parsed = datetime.fromisoformat(value)
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise ValueError("Stored timestamps must be timezone-aware")
+    return parsed.astimezone(timezone.utc)
+
+
+class ResearchStore:
+    """Owns durable run state and single-use approvals.
+
+    Each operation uses its own SQLite connection. Authorization and approval
+    consumption share one BEGIN IMMEDIATE transaction, preventing concurrent
+    callers from successfully consuming the same approval twice.
+    """
+
+    def __init__(self, database: str | Path) -> None:
+        self.database = str(database)
+        if self.database != ":memory:":
+            Path(self.database).parent.mkdir(parents=True, exist_ok=True)
+        with self._connect() as connection:
+            connection.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS research_runs (
+                    run_id TEXT PRIMARY KEY,
+                    mode TEXT NOT NULL,
+                    scope_hosts TEXT NOT NULL,
+                    state TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS research_approvals (
+                    approval_id TEXT PRIMARY KEY,
+                    run_id TEXT NOT NULL REFERENCES research_runs(run_id),
+                    action_id TEXT NOT NULL,
+                    url TEXT NOT NULL,
+                    method TEXT NOT NULL,
+                    max_bytes INTEGER NOT NULL,
+                    max_text_chars INTEGER NOT NULL,
+                    state TEXT NOT NULL,
+                    expires_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_approvals_run_action
+                    ON research_approvals(run_id, action_id);
+                """
+            )
+
+    def _connect(self) -> sqlite3.Connection:
+        connection = sqlite3.connect(self.database, timeout=10, isolation_level=None)
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON")
+        connection.execute("PRAGMA busy_timeout = 10000")
+        return connection
+
+    @staticmethod
+    def _run_from_row(row: sqlite3.Row) -> ResearchRun:
+        return ResearchRun(
+            run_id=row["run_id"],
+            mode=ResearchMode(row["mode"]),
+            scope_hosts=tuple(filter(None, row["scope_hosts"].split("\n"))),
+            state=RunState(row["state"]),
+            created_at=_dt(row["created_at"]),
+        )
+
+    @staticmethod
+    def _approval_from_row(row: sqlite3.Row) -> Approval:
+        return Approval(
+            approval_id=row["approval_id"],
+            run_id=row["run_id"],
+            action_id=row["action_id"],
+            url=row["url"],
+            method=row["method"],
+            max_bytes=row["max_bytes"],
+            max_text_chars=row["max_text_chars"],
+            state=ApprovalState(row["state"]),
+            expires_at=_dt(row["expires_at"]),
+        )
+
+    def create_run(self, run: ResearchRun) -> ResearchRun:
+        with self._connect() as connection:
+            connection.execute(
+                "INSERT INTO research_runs VALUES (?, ?, ?, ?, ?)",
+                (run.run_id, run.mode.value, "\n".join(run.scope_hosts),
+                 run.state.value, run.created_at.astimezone(timezone.utc).isoformat()),
+            )
+        return run
+
+    def get_run(self, run_id: str) -> ResearchRun | None:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT * FROM research_runs WHERE run_id = ?", (run_id,)
+            ).fetchone()
+        return self._run_from_row(row) if row else None
+
+    def transition_run(self, run_id: str, new_state: RunState) -> ResearchRun:
+        if not isinstance(new_state, RunState):
+            raise ValueError("new_state must be a RunState")
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                "SELECT * FROM research_runs WHERE run_id = ?", (run_id,)
+            ).fetchone()
+            if row is None:
+                connection.rollback()
+                raise KeyError(f"Unknown research run: {run_id}")
+            current = RunState(row["state"])
+            if new_state not in _ALLOWED_TRANSITIONS[current]:
+                connection.rollback()
+                raise ValueError(f"Invalid run transition: {current.value} -> {new_state.value}")
+            connection.execute(
+                "UPDATE research_runs SET state = ? WHERE run_id = ? AND state = ?",
+                (new_state.value, run_id, current.value),
+            )
+            updated = connection.execute(
+                "SELECT * FROM research_runs WHERE run_id = ?", (run_id,)
+            ).fetchone()
+            connection.commit()
+        return self._run_from_row(updated)
+
+    def create_approval(self, approval: Approval) -> Approval:
+        if approval.state is not ApprovalState.PENDING:
+            raise ValueError("New approvals must start in PENDING state")
+        with self._connect() as connection:
+            connection.execute(
+                """INSERT INTO research_approvals
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (approval.approval_id, approval.run_id, approval.action_id,
+                 approval.url, approval.method, approval.max_bytes,
+                 approval.max_text_chars, approval.state.value,
+                 approval.expires_at.astimezone(timezone.utc).isoformat()),
+            )
+        return approval
+
+    def decide_approval(self, approval_id: str, approved: bool) -> Approval:
+        target = ApprovalState.APPROVED if approved else ApprovalState.DENIED
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                "SELECT * FROM research_approvals WHERE approval_id = ?", (approval_id,)
+            ).fetchone()
+            if row is None:
+                connection.rollback()
+                raise KeyError(f"Unknown approval: {approval_id}")
+            if row["state"] != ApprovalState.PENDING.value:
+                connection.rollback()
+                raise ValueError("Only pending approvals can be decided")
+            if _dt(row["expires_at"]) <= datetime.now(timezone.utc):
+                connection.execute(
+                    "UPDATE research_approvals SET state = ? WHERE approval_id = ?",
+                    (ApprovalState.EXPIRED.value, approval_id),
+                )
+                connection.commit()
+                raise ValueError("Approval has expired")
+            connection.execute(
+                "UPDATE research_approvals SET state = ? WHERE approval_id = ? AND state = ?",
+                (target.value, approval_id, ApprovalState.PENDING.value),
+            )
+            updated = connection.execute(
+                "SELECT * FROM research_approvals WHERE approval_id = ?", (approval_id,)
+            ).fetchone()
+            connection.commit()
+        return self._approval_from_row(updated)
+
+    def revoke_approval(self, approval_id: str) -> Approval:
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                "SELECT * FROM research_approvals WHERE approval_id = ?", (approval_id,)
+            ).fetchone()
+            if row is None:
+                connection.rollback()
+                raise KeyError(f"Unknown approval: {approval_id}")
+            if row["state"] != ApprovalState.APPROVED.value:
+                connection.rollback()
+                raise ValueError("Only approved, unused approvals can be revoked")
+            connection.execute(
+                "UPDATE research_approvals SET state = ? WHERE approval_id = ? AND state = ?",
+                (ApprovalState.REVOKED.value, approval_id, ApprovalState.APPROVED.value),
+            )
+            updated = connection.execute(
+                "SELECT * FROM research_approvals WHERE approval_id = ?", (approval_id,)
+            ).fetchone()
+            connection.commit()
+        return self._approval_from_row(updated)
+
+    def authorize_action(
+        self, action: ResearchAction, approval_id: str | None = None,
+        *, now: datetime | None = None,
+    ) -> PolicyDecision:
+        """Authorize one action; assisted approvals are consumed atomically."""
+        current_time = now or datetime.now(timezone.utc)
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            run_row = connection.execute(
+                "SELECT * FROM research_runs WHERE run_id = ?", (action.run_id,)
+            ).fetchone()
+            if run_row is None:
+                connection.rollback()
+                return PolicyDecision(False, "run_not_found")
+            run = self._run_from_row(run_row)
+            approval = None
+            if run.mode is ResearchMode.ASSISTED:
+                if approval_id is None:
+                    connection.rollback()
+                    return PolicyDecision(False, "approval_required")
+                approval_row = connection.execute(
+                    "SELECT * FROM research_approvals WHERE approval_id = ?",
+                    (approval_id,),
+                ).fetchone()
+                if approval_row is None:
+                    connection.rollback()
+                    return PolicyDecision(False, "approval_not_found")
+                approval = self._approval_from_row(approval_row)
+            elif approval_id is not None:
+                connection.rollback()
+                return PolicyDecision(False, "unexpected_approval")
+            decision = evaluate_action(action, run, approval=approval, now=current_time)
+            if not decision.allowed:
+                connection.rollback()
+                return decision
+            if approval is not None:
+                changed = connection.execute(
+                    """UPDATE research_approvals SET state = ?
+                    WHERE approval_id = ? AND state = ? AND expires_at > ?""",
+                    (ApprovalState.CONSUMED.value, approval_id,
+                     ApprovalState.APPROVED.value, current_time.astimezone(timezone.utc).isoformat()),
+                ).rowcount
+                if changed != 1:
+                    connection.rollback()
+                    return PolicyDecision(False, "approval_already_consumed")
+            connection.commit()
+            return decision
