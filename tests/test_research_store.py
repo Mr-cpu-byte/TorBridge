@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -42,6 +43,21 @@ class ResearchStoreTests(unittest.TestCase):
         self.assertTrue(first.allowed)
         self.assertFalse(second.allowed)
         self.assertEqual(second.reason_code, "action_already_authorized")
+
+    def test_concurrent_authorization_consumes_an_approval_only_once(self):
+        self._assisted_running_store()
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            decisions = list(executor.map(
+                lambda _: self.store.authorize_action(self.action, "approval-1", now=self.now),
+                range(2),
+            ))
+        self.assertEqual(sum(decision.allowed for decision in decisions), 1)
+        self.assertTrue(any(not decision.allowed for decision in decisions))
+
+    def test_decision_requires_a_boolean(self):
+        self._assisted_running_store()
+        with self.assertRaises(ValueError):
+            self.store.decide_approval("approval-1", "false")
 
     def test_approval_cannot_be_used_after_run_is_paused(self):
         self._assisted_running_store()
