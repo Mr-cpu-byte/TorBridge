@@ -1,6 +1,7 @@
 """SQLite-backed run and approval lifecycle for TorBridge research actions."""
 from __future__ import annotations
 
+import json
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -97,7 +98,7 @@ class ResearchStore:
         return ResearchRun(
             run_id=row["run_id"],
             mode=ResearchMode(row["mode"]),
-            scope_hosts=tuple(filter(None, row["scope_hosts"].split("\n"))),
+            scope_hosts=tuple(json.loads(row["scope_hosts"])),
             state=RunState(row["state"]),
             created_at=_dt(row["created_at"]),
         )
@@ -122,7 +123,7 @@ class ResearchStore:
         with self._connection() as connection:
             connection.execute(
                 "INSERT INTO research_runs VALUES (?, ?, ?, ?, ?)",
-                (run.run_id, run.mode.value, "\n".join(run.scope_hosts),
+                (run.run_id, run.mode.value, json.dumps(run.scope_hosts),
                  run.state.value, run.created_at.astimezone(timezone.utc).isoformat()),
             )
         return run
