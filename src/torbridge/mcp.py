@@ -269,38 +269,6 @@ def build_sdk_server(
         except Exception as exc:
             return json.dumps({"configured": True, "error": str(exc)}, ensure_ascii=False)
 
-    @server.tool(
-        name="arti_start",
-        description="Start the locally packaged Arti process with its verified RPC-enabled bundle and loopback-only SOCKS listener.",
-    )
-    async def arti_start() -> str:
-        if arti_client is None:
-            return json.dumps({
-                "configured": False,
-                "error": arti_client_error or "Arti sidecar is not configured",
-            })
-        try:
-            result = await asyncio.to_thread(arti_client.start)
-            return json.dumps({"configured": True, "status": result}, ensure_ascii=False)
-        except Exception as exc:
-            return json.dumps({"configured": True, "error": str(exc)}, ensure_ascii=False)
-
-    @server.tool(
-        name="arti_stop",
-        description="Stop the locally managed Arti process. This does not control any external Tor process.",
-    )
-    async def arti_stop() -> str:
-        if arti_client is None:
-            return json.dumps({
-                "configured": False,
-                "error": arti_client_error or "Arti sidecar is not configured",
-            })
-        try:
-            result = await asyncio.to_thread(arti_client.stop)
-            return json.dumps({"configured": True, "status": result}, ensure_ascii=False)
-        except Exception as exc:
-            return json.dumps({"configured": True, "error": str(exc)}, ensure_ascii=False)
-
     return server
 
 
