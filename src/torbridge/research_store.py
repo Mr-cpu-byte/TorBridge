@@ -185,15 +185,18 @@ class ResearchStore:
         if approval.method != "GET":
             raise ValueError("Only GET actions can be approved")
         with self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
             run_row = connection.execute(
                 "SELECT * FROM research_runs WHERE run_id = ?", (approval.run_id,)
             ).fetchone()
             if run_row is None or RunState(run_row["state"]) is not RunState.AWAITING_APPROVAL:
+                connection.rollback()
                 raise ValueError("Approvals require an existing run awaiting approval")
             from .research_policy import normalize_public_url
             try:
                 normalize_public_url(approval.url)
             except (TypeError, ValueError) as exc:
+                connection.rollback()
                 raise ValueError("Approval destination is not permitted") from exc
             connection.execute(
                 """INSERT INTO research_approvals
@@ -203,6 +206,7 @@ class ResearchStore:
                  approval.max_text_chars, approval.state.value,
                  approval.expires_at.astimezone(timezone.utc).isoformat()),
             )
+            connection.commit()
         return approval
 
     def decide_approval(self, approval_id: str, approved: bool) -> Approval:
