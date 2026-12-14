@@ -91,7 +91,10 @@ class ArtiSidecarClient:
         if process is None:
             return
         if process.poll() is None:
-            process.kill()
+            try:
+                process.kill()
+            except ProcessLookupError:
+                pass
         try:
             process.wait(timeout=3)
         except subprocess.TimeoutExpired:
@@ -100,7 +103,7 @@ class ArtiSidecarClient:
             if stream is not None:
                 try:
                     stream.close()
-                except OSError:
+                except (OSError, ValueError):
                     pass
 
     def _request_locked(self, operation: str, arguments: dict[str, Any]) -> Any:
