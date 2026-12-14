@@ -120,6 +120,29 @@ class ResearchControlTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(0.01)
         self.fail("control request was not processed by the research service")
 
+    async def test_service_shutdown_fails_its_unfinished_control_requests(self):
+        started = asyncio.Event()
+
+        async def fetcher(url):
+            started.set()
+            await asyncio.Event().wait()
+
+        service = ResearchService(self.store, fetcher=fetcher, max_concurrent_sources=1)
+        run_id = service.start_research(["https://docs.python.org/"])["run_id"]
+        await asyncio.wait_for(started.wait(), timeout=1)
+
+        pending_id = self.store.queue_control_request(run_id, "pause")
+        processing_id = self.store.queue_control_request(run_id, "cancel")
+        self.store.claim_control_requests(run_ids=[run_id], limit=1)
+
+        await service.close()
+
+        for request_id in (pending_id, processing_id):
+            request = self.store.get_control_request(request_id)
+            self.assertEqual(request["status"], "failed")
+            self.assertEqual(request["error_code"], "process_shutdown")
+
+
     async def test_recovery_marks_interrupted_runs_failed(self):
         running = self.store.create_run()
         paused = self.store.create_run()
