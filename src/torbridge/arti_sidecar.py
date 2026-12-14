@@ -181,13 +181,19 @@ class ArtiSidecarClient:
                     self._request_locked("shutdown", {})
                 except ArtiSidecarError:
                     self._terminate_process_locked()
-                    process = None
-                if process is not None and process.stdin is not None:
-                    process.stdin.close()
+                    return
+                if process.stdin is not None:
+                    try:
+                        process.stdin.close()
+                    except (OSError, ValueError):
+                        pass
                 try:
                     process.wait(timeout=3)
                 except subprocess.TimeoutExpired:
-                    process.kill()
+                    try:
+                        process.kill()
+                    except ProcessLookupError:
+                        pass
                     process.wait(timeout=3)
             self._process = None
             self._responses = None
