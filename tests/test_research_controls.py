@@ -16,6 +16,16 @@ class ResearchControlTests(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         self.temp.cleanup()
 
+    async def test_startup_does_not_recover_another_process_active_run(self):
+        active_run = self.store.create_run(client_id="other-agent")
+        self.store.set_run_status(active_run, "running")
+
+        service = ResearchService(self.store, fetcher=lambda url: None)
+        try:
+            self.assertEqual(self.store.get_run(active_run)["status"], "running")
+        finally:
+            await service.close()
+
     async def test_pause_stops_new_sources_and_resume_continues_without_refetch(self):
         urls = [
             "https://docs.python.org/",
@@ -110,14 +120,41 @@ class ResearchControlTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(0.01)
         self.fail("control request was not processed by the research service")
 
+    async def test_service_shutdown_fails_its_unfinished_control_requests(self):
+        started = asyncio.Event()
+
+        async def fetcher(url):
+            started.set()
+            await asyncio.Event().wait()
+
+        service = ResearchService(self.store, fetcher=fetcher, max_concurrent_sources=1)
+        run_id = service.start_research(["https://docs.python.org/"])["run_id"]
+        await asyncio.wait_for(started.wait(), timeout=1)
+
+        pending_id = self.store.queue_control_request(run_id, "pause")
+        processing_id = self.store.queue_control_request(run_id, "cancel")
+        self.store.claim_control_requests(run_ids=[run_id], limit=1)
+
+        await service.close()
+
+        for request_id in (pending_id, processing_id):
+            request = self.store.get_control_request(request_id)
+            self.assertEqual(request["status"], "failed")
+            self.assertEqual(request["error_code"], "process_shutdown")
+
+
     async def test_recovery_marks_interrupted_runs_failed(self):
         running = self.store.create_run()
         paused = self.store.create_run()
+        foreign_run = self.store.create_run()
         self.store.set_run_status(running, "running")
         self.store.set_run_status(paused, "running")
         self.store.set_run_status(paused, "paused")
+        self.store.set_run_status(foreign_run, "running")
 
-        ResearchService(self.store, fetcher=lambda url: None)
+        recovered = self.store.recover_interrupted_runs([running, paused])
+        self.assertCountEqual(recovered, [running, paused])
+        self.assertEqual(self.store.get_run(foreign_run)["status"], "running")
 
         for run_id in (running, paused):
             run = self.store.get_run(run_id)
@@ -156,6 +193,21 @@ class ResearchControlTests(unittest.IsolatedAsyncioTestCase):
             [source["status"] for source in result["sources"]],
             ["cancelled", "not_started", "not_started"],
         )
+
+
+class ResearchNoLoopTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.store = ResearchEventStore(Path(self.temp.name) / "runs.sqlite3")
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def test_start_without_event_loop_does_not_create_orphaned_run(self):
+        service = ResearchService(self.store, fetcher=lambda url: None)
+        with self.assertRaises(RuntimeError):
+            service.start_research(["https://docs.python.org/"])
+        self.assertEqual(self.store.list_recent_runs(), [])
 
 
 if __name__ == "__main__":

@@ -225,29 +225,42 @@ class ResearchEventStore:
                 (run_id, timestamp, "run_status_changed", status, _redact(error_code, 100)),
             )
 
-    def recover_interrupted_runs(self) -> list[str]:
-        """Mark queued, running and paused runs from a previous process as interrupted."""
+    def recover_interrupted_runs(self, run_ids: Sequence[str]) -> list[str]:
+        """Mark only explicitly selected runs as interrupted.
+
+        Recovery is deliberately scoped: this database may be shared by multiple
+        live MCP processes, so a process must never mark every active run as stale.
+        The caller must establish exclusive ownership of the supplied run IDs.
+        """
+        selected = tuple(dict.fromkeys(run_ids))
+        if not selected:
+            return []
         timestamp = _now()
         interrupted: list[str] = []
+        placeholders = ",".join("?" for _ in selected)
         with self._connection() as connection:
             rows = connection.execute(
-                "SELECT run_id FROM research_runs WHERE status IN ('queued', 'running', 'paused')"
+                f"""SELECT run_id FROM research_runs
+                    WHERE status IN ('queued', 'running', 'paused')
+                      AND run_id IN ({placeholders})""",
+                selected,
             ).fetchall()
             for row in rows:
                 run_id = row["run_id"]
-                connection.execute(
-                    "UPDATE research_runs SET status = ?, updated_at = ?, error_code = ? WHERE run_id = ?",
+                cursor = connection.execute(
+                    """UPDATE research_runs SET status = ?, updated_at = ?, error_code = ?
+                       WHERE run_id = ? AND status IN ('queued', 'running', 'paused')""",
                     ("failed", timestamp, "process_interrupted", run_id),
                 )
-                connection.execute(
-                    """INSERT INTO research_events(
-                        run_id, timestamp, event_type, status, error_code
-                    ) VALUES (?, ?, ?, ?, ?)""",
-                    (run_id, timestamp, "research_interrupted", "failed", "process_interrupted"),
-                )
-                interrupted.append(run_id)
+                if cursor.rowcount == 1:
+                    connection.execute(
+                        """INSERT INTO research_events(
+                            run_id, timestamp, event_type, status, error_code
+                        ) VALUES (?, ?, ?, ?, ?)""",
+                        (run_id, timestamp, "research_interrupted", "failed", "process_interrupted"),
+                    )
+                    interrupted.append(run_id)
         return interrupted
-
     def list_recent_runs(self, limit: int = 50) -> list[dict[str, Any]]:
         if not isinstance(limit, int) or not 1 <= limit <= 100:
             raise ValueError("limit must be between 1 and 100")
@@ -341,6 +354,28 @@ class ResearchEventStore:
             )
             if cursor.rowcount == 0:
                 raise ValueError("Unknown or unclaimed control request")
+
+    def fail_unfinished_control_requests(
+        self,
+        run_ids: Sequence[str],
+        *,
+        error_code: str,
+    ) -> int:
+        """Fail queued/claimed controls only for runs owned by a shutting-down service."""
+        selected = tuple(dict.fromkeys(run_ids))
+        if not selected:
+            return 0
+        placeholders = ",".join("?" for _ in selected)
+        timestamp = _now()
+        with self._connection() as connection:
+            cursor = connection.execute(
+                f"""UPDATE research_control_requests
+                    SET status = 'failed', updated_at = ?, error_code = ?
+                    WHERE run_id IN ({placeholders})
+                      AND status IN ('pending', 'processing')""",
+                (timestamp, _redact(error_code, 100), *selected),
+            )
+            return cursor.rowcount
 
     def has_pending_control_requests(self, *, run_ids: Sequence[str] | None = None) -> bool:
         if run_ids is not None and not run_ids:

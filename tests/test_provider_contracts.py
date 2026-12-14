@@ -1,6 +1,7 @@
 import json
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from torbridge.local_tools import LocalToolExecutor
 
@@ -131,6 +132,28 @@ class LocalToolExecutorTests(unittest.IsolatedAsyncioTestCase):
         for name in ("arti_start", "arti_stop"):
             with self.subTest(name=name), self.assertRaises(ValueError):
                 await self.executor.execute(name, {})
+
+    async def test_invalid_optional_arti_configuration_does_not_disable_research_tools(self):
+        with patch(
+            "torbridge.local_tools.ArtiSidecarClient.from_environment",
+            side_effect=ValueError("invalid configured executable"),
+        ):
+            executor = LocalToolExecutor(
+                proxy=_FakeProxy(),
+                research_service=_FakeResearchService(),
+            )
+
+        status = json.loads(await executor.execute("arti_status", {}))
+        self.assertFalse(status["configured"])
+        self.assertEqual(
+            status["error"],
+            "Configured Arti sidecar is unavailable",
+        )
+
+        started = json.loads(
+            await executor.execute("research_start", {"urls": ["https://docs.python.org/"]})
+        )
+        self.assertEqual(started["run_id"], "run-1")
 
     async def test_rejects_unknown_tools_and_unexpected_arguments(self):
         for name in ("unknown_tool", "arti_start", "arti_stop"):

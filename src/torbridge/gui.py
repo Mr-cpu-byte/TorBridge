@@ -107,7 +107,7 @@ class TorBridgeWindow:
             frame,
             text=(
                 "MCP-Befehl: python -m torbridge.mcp\n"
-                "Werkzeuge: arti_start · arti_status · arti_stop · research_start · research_run_status\n\n"
+                "Agenten-Werkzeuge: tor_connection_status · tor_fetch_page · arti_status · research_start · research_run_status · research_run_result · research_run_control_text\n\n"
                 "Mit einem lokal eingerichteten Arti-Paket kann TorBridge den Prozess verwalten. "
                 "Ohne Paket nutzt es den konfigurierten lokalen SOCKS5-Dienst. "
                 "TorBridge darf nur in Netzwerken verwendet werden, in denen die Nutzung erlaubt ist."
@@ -269,7 +269,13 @@ class TorBridgeWindow:
         self.activity_status.set(f"{action} angefordert; warte auf den MCP-Prozess …")
         self._poll_control_request(request_id, action)
 
-    def _poll_control_request(self, request_id: str, action: str) -> None:
+    def _poll_control_request(
+        self,
+        request_id: str,
+        action: str,
+        *,
+        attempts: int = 0,
+    ) -> None:
         request = self.store.get_control_request(request_id)
         if request is None:
             self.activity_status.set("Steueranfrage nicht mehr vorhanden.")
@@ -286,7 +292,16 @@ class TorBridgeWindow:
             )
             self._pending_controls.discard(request_id)
             return
-        self.root.after(300, lambda: self._poll_control_request(request_id, action))
+        if attempts >= 100:
+            self.activity_status.set(
+                "Keine Rückmeldung vom MCP-Prozess. Die Steueranfrage kann weiterhin ausstehen."
+            )
+            self._pending_controls.discard(request_id)
+            return
+        self.root.after(
+            300,
+            lambda: self._poll_control_request(request_id, action, attempts=attempts + 1),
+        )
 
 
 def main() -> None:

@@ -20,7 +20,7 @@ The first 0.2 slice adds persistent run tracking and a live research panel:
 - Text-only MCP clients can call research_run_status, research_run_result and research_run_control_text instead.
 - Run metadata and a bounded event trail are stored in SQLite at ~/.torbridge/research.sqlite3 by default (or TORBRIDGE_DATA_DIR). Full fetched text is kept only in a bounded in-memory cache; it is not written to the audit database.
 - Each independent local TorBridge process must use a separate `TORBRIDGE_DATA_DIR`. Active research controls are process-local; sharing one database between independent processes is not supported yet.
-- Interrupted in-memory runs are marked as failed with a process_interrupted event after restart; they are never silently restarted.
+- Active tasks and fetched result bodies are process-local. Startup does not sweep shared database rows: without explicit process ownership it cannot safely distinguish a crashed process from another live agent. A run interrupted by process exit may therefore remain non-terminal until ownership-aware recovery is implemented.
 - This first multi-source vertical slice researches agent-supplied URLs; it does not yet discover URLs from a search query. Search-provider integration, managed Tor startup/bootstrap status and the native desktop timeline are subsequent steps.
 
 To start the SDK-backed MCP server:
