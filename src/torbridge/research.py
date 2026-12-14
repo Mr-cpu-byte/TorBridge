@@ -55,7 +55,6 @@ class ResearchService:
         if not 1 <= max_concurrent_sources <= MAX_RESEARCH_SOURCES:
             raise ValueError("Source concurrency must be between 1 and the maximum source count")
         self.store = store
-        self.store.recover_interrupted_runs()
         self.fetcher = fetcher or (
             lambda url: socks5_http_get(url, proxy_host=proxy_host, proxy_port=proxy_port)
         )
@@ -92,6 +91,9 @@ class ResearchService:
         if len(self._tasks) >= MAX_ACTIVE_RUNS:
             raise RuntimeError("TorBridge already has the maximum number of active research runs")
 
+        # Fail before touching persistent state if called outside an active event loop.
+        # This prevents orphaned "running" rows when create_task would otherwise fail.
+        loop = asyncio.get_running_loop()
         run_id = self.store.create_run(client_id)
         self.store.append_event(
             run_id, "research_started", tool="research_start",
@@ -101,7 +103,7 @@ class ResearchService:
         control = _RunControl(urls=validated, results=[None] * len(validated))
         control.resume_event.set()
         self._controls[run_id] = control
-        task = asyncio.create_task(
+        task = loop.create_task(
             self._execute_research(run_id, control),
             name=f"torbridge-research-{run_id}",
         )
