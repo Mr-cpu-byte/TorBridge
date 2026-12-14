@@ -27,8 +27,8 @@ _TOOL_ARGUMENTS: dict[str, tuple[set[str], set[str]]] = {
 class LocalToolExecutor:
     """One persistent executor per host application and event loop.
 
-    Reuse the instance for the full conversation: ResearchService owns active
-    tasks and marks interrupted runs during startup recovery.
+    Reuse the instance for the full conversation: active tasks and fetched result
+    bodies are process-local and are not shared across independent executors.
     """
 
     def __init__(
