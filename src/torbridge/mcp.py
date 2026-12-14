@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from contextlib import asynccontextmanager
 import os
 from pathlib import Path
 from typing import Any
@@ -198,7 +199,18 @@ def build_sdk_server(
         title="TorBridge Live Research",
         prefers_border=True,
     )
-    server = SDKMCPServer("torbridge-local", extensions=[apps])
+    @asynccontextmanager
+    async def server_lifespan(_server):
+        try:
+            yield {}
+        finally:
+            await research_service.close()
+
+    server = SDKMCPServer(
+        "torbridge-local",
+        extensions=[apps],
+        lifespan=server_lifespan,
+    )
 
     @server.tool(
         name="tor_connection_status",
