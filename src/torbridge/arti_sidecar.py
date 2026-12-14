@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import queue
 import subprocess
 import threading
 import uuid
@@ -23,6 +24,7 @@ class ArtiSidecarClient:
         *,
         env: dict[str, str] | None = None,
         command: Sequence[str] | None = None,
+        response_timeout: float = 5.0,
     ) -> None:
         self.executable = Path(executable).expanduser().resolve()
         if not self.executable.is_file():
@@ -34,11 +36,16 @@ class ArtiSidecarClient:
         )
         if not self.command:
             raise ValueError("Arti sidecar command cannot be empty")
+        if response_timeout <= 0:
+            raise ValueError("Arti sidecar response timeout must be positive")
+        self.response_timeout = response_timeout
         self.env = os.environ.copy()
         if env:
             self.env.update(env)
         self._process: subprocess.Popen[str] | None = None
         self._lock = threading.Lock()
+        self._responses: queue.Queue[str | None] | None = None
+        self._reader_thread: threading.Thread | None = None
 
     @classmethod
     def from_environment(cls) -> ArtiSidecarClient | None:
@@ -58,6 +65,46 @@ class ArtiSidecarClient:
             bufsize=1,
             env=self.env,
         )
+        responses: queue.Queue[str | None] = queue.Queue()
+        self._responses = responses
+        self._reader_thread = threading.Thread(
+            target=self._read_responses,
+            args=(self._process.stdout, responses),
+            name="torbridge-arti-sidecar-reader",
+            daemon=True,
+        )
+        self._reader_thread.start()
+
+    @staticmethod
+    def _read_responses(stream, responses: queue.Queue[str | None]) -> None:
+        try:
+            for line in stream:
+                responses.put(line)
+        finally:
+            responses.put(None)
+
+    def _terminate_process_locked(self) -> None:
+        process = self._process
+        self._process = None
+        self._responses = None
+        self._reader_thread = None
+        if process is None:
+            return
+        if process.poll() is None:
+            try:
+                process.kill()
+            except ProcessLookupError:
+                pass
+        try:
+            process.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            pass
+        for stream in (process.stdin, process.stdout):
+            if stream is not None:
+                try:
+                    stream.close()
+                except (OSError, ValueError):
+                    pass
 
     def _request_locked(self, operation: str, arguments: dict[str, Any]) -> Any:
         self._ensure_started()
@@ -75,20 +122,34 @@ class ArtiSidecarClient:
         try:
             process.stdin.write(json.dumps(payload, separators=(",", ":")) + "\n")
             process.stdin.flush()
-            line = process.stdout.readline()
         except (OSError, ValueError) as exc:
+            self._terminate_process_locked()
             raise ArtiSidecarError("Arti sidecar communication failed") from exc
+        responses = self._responses
+        if responses is None:
+            self._terminate_process_locked()
+            raise ArtiSidecarError("Arti sidecar response channel is unavailable")
+        try:
+            line = responses.get(timeout=self.response_timeout)
+        except queue.Empty as exc:
+            self._terminate_process_locked()
+            raise ArtiSidecarError("Arti sidecar response timed out") from exc
         if not line:
+            self._terminate_process_locked()
             raise ArtiSidecarError("Arti sidecar exited without a response")
         try:
             response = json.loads(line)
         except json.JSONDecodeError as exc:
+            self._terminate_process_locked()
             raise ArtiSidecarError("Arti sidecar returned invalid JSON") from exc
         if not isinstance(response, dict):
+            self._terminate_process_locked()
             raise ArtiSidecarError("Arti sidecar response must be a JSON object")
         if response.get("protocol_version") != 1:
+            self._terminate_process_locked()
             raise ArtiSidecarError("Arti sidecar protocol version is not supported")
         if response.get("request_id") != request_id:
+            self._terminate_process_locked()
             raise ArtiSidecarError("Arti sidecar response ID did not match the request")
         if not response.get("ok"):
             error = response.get("error") or {}
@@ -119,12 +180,21 @@ class ArtiSidecarClient:
                 try:
                     self._request_locked("shutdown", {})
                 except ArtiSidecarError:
-                    pass
+                    self._terminate_process_locked()
+                    return
                 if process.stdin is not None:
-                    process.stdin.close()
+                    try:
+                        process.stdin.close()
+                    except (OSError, ValueError):
+                        pass
                 try:
                     process.wait(timeout=3)
                 except subprocess.TimeoutExpired:
-                    process.kill()
+                    try:
+                        process.kill()
+                    except ProcessLookupError:
+                        pass
                     process.wait(timeout=3)
             self._process = None
+            self._responses = None
+            self._reader_thread = None
