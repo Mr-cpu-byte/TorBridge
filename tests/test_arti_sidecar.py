@@ -113,6 +113,28 @@ class ArtiSidecarBridgeTests(unittest.TestCase):
         finally:
             client.close()
 
+    def test_missing_sidecar_response_times_out_and_terminates_process(self) -> None:
+        client = ArtiSidecarClient(
+            sys.executable,
+            command=[
+                sys.executable,
+                "-u",
+                "-c",
+                "import sys, time; sys.stdin.readline(); time.sleep(10)",
+            ],
+            response_timeout=0.1,
+        )
+        try:
+            with self.assertRaisesRegex(ArtiSidecarError, "timed out"):
+                client.status()
+            self.assertIsNone(client._process)
+        finally:
+            client.close()
+
+    def test_non_positive_response_timeout_is_rejected(self) -> None:
+        with self.assertRaisesRegex(ValueError, "must be positive"):
+            ArtiSidecarClient(sys.executable, response_timeout=0)
+
     def test_unknown_operation_is_rejected_before_starting_process(self) -> None:
         client = self.make_client()
         try:
