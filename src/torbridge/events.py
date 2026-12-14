@@ -247,12 +247,12 @@ class ResearchEventStore:
             ).fetchall()
             for row in rows:
                 run_id = row["run_id"]
-                connection.execute(
+                cursor = connection.execute(
                     """UPDATE research_runs SET status = ?, updated_at = ?, error_code = ?
                        WHERE run_id = ? AND status IN ('queued', 'running', 'paused')""",
                     ("failed", timestamp, "process_interrupted", run_id),
                 )
-                if connection.total_changes:
+                if cursor.rowcount == 1:
                     connection.execute(
                         """INSERT INTO research_events(
                             run_id, timestamp, event_type, status, error_code
