@@ -16,6 +16,16 @@ class ResearchControlTests(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         self.temp.cleanup()
 
+    async def test_startup_does_not_recover_another_process_active_run(self):
+        active_run = self.store.create_run(client_id="other-agent")
+        self.store.set_run_status(active_run, "running")
+
+        service = ResearchService(self.store, fetcher=lambda url: None)
+        try:
+            self.assertEqual(self.store.get_run(active_run)["status"], "running")
+        finally:
+            await service.close()
+
     async def test_pause_stops_new_sources_and_resume_continues_without_refetch(self):
         urls = [
             "https://docs.python.org/",
@@ -117,7 +127,8 @@ class ResearchControlTests(unittest.IsolatedAsyncioTestCase):
         self.store.set_run_status(paused, "running")
         self.store.set_run_status(paused, "paused")
 
-        ResearchService(self.store, fetcher=lambda url: None)
+        recovered = self.store.recover_interrupted_runs([running, paused])
+        self.assertCountEqual(recovered, [running, paused])
 
         for run_id in (running, paused):
             run = self.store.get_run(run_id)
