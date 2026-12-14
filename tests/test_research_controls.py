@@ -123,12 +123,15 @@ class ResearchControlTests(unittest.IsolatedAsyncioTestCase):
     async def test_recovery_marks_interrupted_runs_failed(self):
         running = self.store.create_run()
         paused = self.store.create_run()
+        foreign_run = self.store.create_run()
         self.store.set_run_status(running, "running")
         self.store.set_run_status(paused, "running")
         self.store.set_run_status(paused, "paused")
+        self.store.set_run_status(foreign_run, "running")
 
         recovered = self.store.recover_interrupted_runs([running, paused])
         self.assertCountEqual(recovered, [running, paused])
+        self.assertEqual(self.store.get_run(foreign_run)["status"], "running")
 
         for run_id in (running, paused):
             run = self.store.get_run(run_id)
