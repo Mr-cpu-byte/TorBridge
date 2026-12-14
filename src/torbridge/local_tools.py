@@ -53,9 +53,17 @@ class LocalToolExecutor:
                 proxy_port=self.proxy.proxy_port,
             )
         self.research_service = research_service
-        self.arti_client = (
-            arti_client if arti_client is not None else ArtiSidecarClient.from_environment()
-        )
+        self.arti_client_error: str | None = None
+        if arti_client is not None:
+            self.arti_client = arti_client
+        else:
+            try:
+                self.arti_client = ArtiSidecarClient.from_environment()
+            except (OSError, ValueError):
+                # Arti is optional; a stale or invalid sidecar setting must not
+                # prevent the independent read-only research tools from starting.
+                self.arti_client = None
+                self.arti_client_error = "Configured Arti sidecar is unavailable"
 
     async def execute(self, name: str, arguments: dict[str, Any]) -> str:
         if not isinstance(arguments, dict):
@@ -78,7 +86,7 @@ class LocalToolExecutor:
             if self.arti_client is None:
                 return json.dumps({
                     "configured": False,
-                    "error": "Arti sidecar is not configured",
+                    "error": self.arti_client_error or "Arti sidecar is not configured",
                 })
             result = await asyncio.to_thread(self.arti_client.status)
             return json.dumps({"configured": True, "status": result}, ensure_ascii=False)
