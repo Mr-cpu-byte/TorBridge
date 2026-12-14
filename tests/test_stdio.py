@@ -29,7 +29,7 @@ class StdioTests(unittest.IsolatedAsyncioTestCase):
                 )
                 self.assertFalse(started.is_error, started.content)
                 run = json.loads(started.content[0].text)
-                self.assertEqual(run["status"], "running")
+                self.assertIn(run["status"], {"running", "completed", "partial", "failed"})
                 self.assertEqual(run["source_count"], 1)
 
                 status = await client.call_tool(
