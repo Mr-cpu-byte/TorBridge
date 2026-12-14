@@ -137,6 +137,30 @@ class ResearchEventStoreTests(unittest.TestCase):
         self.assertTrue(self.store.has_pending_control_requests(run_ids=[other_run]))
         self.assertFalse(self.store.has_pending_control_requests(run_ids=[local_run]))
 
+    def test_shutdown_fails_unfinished_control_requests_only_for_owned_runs(self):
+        owned_run = self.store.create_run("owned")
+        foreign_run = self.store.create_run("foreign")
+        for run_id in (owned_run, foreign_run):
+            self.store.set_run_status(run_id, "running")
+
+        pending_id = self.store.queue_control_request(owned_run, "pause")
+        processing_id = self.store.queue_control_request(owned_run, "cancel")
+        foreign_id = self.store.queue_control_request(foreign_run, "pause")
+        self.store.claim_control_requests(run_ids=[owned_run], limit=1)
+
+        failed_count = self.store.fail_unfinished_control_requests(
+            [owned_run],
+            error_code="process_shutdown",
+        )
+
+        self.assertEqual(failed_count, 2)
+        for request_id in (pending_id, processing_id):
+            request = self.store.get_control_request(request_id)
+            self.assertEqual(request["status"], "failed")
+            self.assertEqual(request["error_code"], "process_shutdown")
+        self.assertEqual(self.store.get_control_request(foreign_id)["status"], "pending")
+
+
     def test_control_request_rejects_invalid_action_and_terminal_run(self):
         run_id = self.store.create_run()
         with self.assertRaises(ValueError):
