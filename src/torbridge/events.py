@@ -355,6 +355,28 @@ class ResearchEventStore:
             if cursor.rowcount == 0:
                 raise ValueError("Unknown or unclaimed control request")
 
+    def fail_unfinished_control_requests(
+        self,
+        run_ids: Sequence[str],
+        *,
+        error_code: str,
+    ) -> int:
+        """Fail queued/claimed controls only for runs owned by a shutting-down service."""
+        selected = tuple(dict.fromkeys(run_ids))
+        if not selected:
+            return 0
+        placeholders = ",".join("?" for _ in selected)
+        timestamp = _now()
+        with self._connection() as connection:
+            cursor = connection.execute(
+                f"""UPDATE research_control_requests
+                    SET status = 'failed', updated_at = ?, error_code = ?
+                    WHERE run_id IN ({placeholders})
+                      AND status IN ('pending', 'processing')""",
+                (timestamp, _redact(error_code, 100), *selected),
+            )
+            return cursor.rowcount
+
     def has_pending_control_requests(self, *, run_ids: Sequence[str] | None = None) -> bool:
         if run_ids is not None and not run_ids:
             return False
