@@ -107,7 +107,7 @@ class TorBridgeWindow:
             frame,
             text=(
                 "MCP-Befehl: python -m torbridge.mcp\n"
-                "Werkzeuge: arti_start · arti_status · arti_stop · research_start · research_run_status\n\n"
+                "Agenten-Werkzeuge: tor_connection_status · tor_fetch_page · arti_status · research_start · research_run_status · research_run_result · research_run_control_text\n\n"
                 "Mit einem lokal eingerichteten Arti-Paket kann TorBridge den Prozess verwalten. "
                 "Ohne Paket nutzt es den konfigurierten lokalen SOCKS5-Dienst. "
                 "TorBridge darf nur in Netzwerken verwendet werden, in denen die Nutzung erlaubt ist."
