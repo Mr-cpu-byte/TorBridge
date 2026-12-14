@@ -148,7 +148,8 @@ class ResearchService:
             await asyncio.sleep(0.25)
 
     async def close(self) -> None:
-        """Stop active runs and the background control poller during shutdown."""
+        """Stop this service's runs and fail only its unfinished control requests."""
+        owned_run_ids = tuple(self._controls)
         tasks = list(self._tasks.values())
         for task in tasks:
             if not task.done():
@@ -159,6 +160,10 @@ class ResearchService:
             self._control_poller.cancel()
             await asyncio.gather(self._control_poller, return_exceptions=True)
             self._control_poller = None
+        self.store.fail_unfinished_control_requests(
+            owned_run_ids,
+            error_code="process_shutdown",
+        )
 
     async def _fetch_source(
         self,
