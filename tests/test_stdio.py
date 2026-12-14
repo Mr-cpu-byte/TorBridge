@@ -1,5 +1,7 @@
 import asyncio
+import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -9,6 +11,39 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class StdioTests(unittest.IsolatedAsyncioTestCase):
+    async def test_agent_input_reaches_research_engine_and_returns_run_status(self):
+        with tempfile.TemporaryDirectory() as data_dir:
+            server = StdioServerParameters(
+                command=sys.executable,
+                args=["-m", "torbridge.mcp"],
+                env={
+                    "PYTHONPATH": str(ROOT / "src"),
+                    "TORBRIDGE_DATA_DIR": data_dir,
+                    "TORBRIDGE_SOCKS_PORT": "1",
+                },
+            )
+            async with Client(server) as client:
+                started = await client.call_tool(
+                    "research_start",
+                    {"urls": ["https://docs.python.org/"]},
+                )
+                self.assertFalse(started.is_error, started.content)
+                run = json.loads(started.content[0].text)
+                self.assertEqual(run["status"], "running")
+                self.assertEqual(run["source_count"], 1)
+
+                status = await client.call_tool(
+                    "research_run_status",
+                    {"run_id": run["run_id"]},
+                )
+                self.assertFalse(status.is_error, status.content)
+                payload = json.loads(status.content[0].text)
+                self.assertEqual(payload["run"]["run_id"], run["run_id"])
+                self.assertIn(
+                    payload["run"]["status"],
+                    {"running", "completed", "partial", "failed"},
+                )
+
     async def test_process_starts_and_exposes_research_tools_through_official_client(self):
         server = StdioServerParameters(
             command=sys.executable,
