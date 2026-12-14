@@ -172,5 +172,20 @@ class ResearchControlTests(unittest.IsolatedAsyncioTestCase):
         )
 
 
+class ResearchNoLoopTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.store = ResearchEventStore(Path(self.temp.name) / "runs.sqlite3")
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def test_start_without_event_loop_does_not_create_orphaned_run(self):
+        service = ResearchService(self.store, fetcher=lambda url: None)
+        with self.assertRaises(RuntimeError):
+            service.start_research(["https://docs.python.org/"])
+        self.assertEqual(self.store.list_recent_runs(), [])
+
+
 if __name__ == "__main__":
     unittest.main()
